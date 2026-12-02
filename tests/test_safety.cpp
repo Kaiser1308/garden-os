@@ -10,9 +10,9 @@ struct Fake : Output {
 };
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct LStore : LockStore {
-    bool locked = false, has = false, corrupt = false, failSave = false;
+    bool locked = false, has = false, corrupt = false, failSave = false; int saves = 0;
     LoadResult load(bool& l) override { if (corrupt) return LoadResult::Corrupt; if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; }
-    bool save(bool l) override { if (failSave) return false; locked = l; has = true; return true; }
+    bool save(bool l) override { ++saves; if (failSave) return false; locked = l; has = true; return true; }
 };
 struct Stop : StopInput { bool down = false; bool asserted() override { return down; } };
 struct Wdt : HardwareWatchdog {
@@ -161,5 +161,14 @@ int main() {
       x.stop.down = false; assert(x.s.stopActive()); // latched until rearm
       assert(x.s.rearm(30) == Status::Ok && !x.s.stopActive());
       PASS("enforceStop latches and flushes without feeding the watchdog; stopActive is live"); }
+    { Env x; assert(x.s.unlock(1) == Status::Ok);
+      EventLog ev; x.s.setLog(&ev); const int saves0 = x.ls.saves;
+      x.stop.down = true; x.f.stuck = true; x.wdt.feedOk = false; // double fault: stuck output under STOP + rejected watchdog feed
+      for (uint32_t t = 20; t < 220; t += 10) { x.s.poll(t); x.s.enforceStop(t + 1); x.s.raiseFault(FaultReason::Manual, t + 2); }
+      assert(x.s.mode() == SafetyMode::Fault && x.s.faultReason() == FaultReason::StopAsserted); // first fault's reason is kept
+      assert(x.ls.saves == saves0 + 1 && x.ls.locked); // one durable (flash) write, not one per pass
+      assert(ev.size() == 1);                          // one FaultRaised entry, not one per pass
+      assert(!x.f.on[0] && !x.f.on[1] && x.e.state() == State::Locked); // outputs still forced off on every call
+      PASS("double fault: one durable save and one log entry, first reason kept"); }
     printf("%d passed\n", count);
 }

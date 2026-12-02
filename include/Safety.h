@@ -61,6 +61,7 @@ public:
     // Explicit recovery after a Fault: needs STOP released; clears the durable lock only if the save succeeds.
     Status clearFault(uint32_t now);
     // Raise a fault from elsewhere (e.g. device error): outputs off, queue flushed, durable lock (best effort; still locked in RAM).
+    // Outputs are forced off on every call; while a fault is already active the first reason is kept and nothing is re-saved or re-logged.
     void raiseFault(FaultReason why, uint32_t now);
 
     SafetyMode mode() const { return fault_ ? SafetyMode::Fault : (engine_.state() == State::Locked ? SafetyMode::Locked : SafetyMode::Ready); }
