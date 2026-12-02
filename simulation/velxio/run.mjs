@@ -1,10 +1,10 @@
 // Velxio runner: replays simulation/scenarios/*.test.yaml against a self-hosted Velxio container (QEMU ESP32).
 // SIMULATION ONLY: not hardware. No account, token or Internet needed at run time (the container is local).
 // Usage: node simulation/velxio/run.mjs [scenario.test.yaml ...]
-// env: VELXIO_URL (default http://127.0.0.1:3080), GARDEN_BUILD_DIR (default .pio/build/esp32dev_sim), STEP_TIMEOUT_MS, SCENARIO_TIMEOUT_MS,
+// env: VELXIO_URL (default http://127.0.0.1:3080), GARDEN_BUILD_DIR (default .pio/build/esp32dev), STEP_TIMEOUT_MS, SCENARIO_TIMEOUT_MS,
 //      CONNECT_TIMEOUT_MS, MAX_STOP_LATENCY_MS, VELXIO_FIRMWARE_B64_FILE, VELXIO_IMAGE_DIGEST (informational, set by run.sh)
 // Exit codes: 0 = all PASS, 1 = at least one FAIL, 2 = BLOCKED (emulator unreachable / firmware missing; nothing proven). Report: simulation/out/report.{json,txt}
-// Needs Node >= 22 (global WebSocket) and a prior `pio run -e esp32dev_sim`. Steps: wait-serial, write-serial, delay, expect-pin (see lib.mjs).
+// Needs Node >= 22 (global WebSocket) and a prior `pio run -e esp32dev`. Steps: wait-serial, write-serial, delay, expect-pin (see lib.mjs).
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -15,7 +15,7 @@ import { parseScenario, runScenario, overall, exitCode } from './lib.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const url = (process.env.VELXIO_URL || 'http://127.0.0.1:3080');
 const wsBase = url.replace(/^http/, 'ws');
-const build = process.env.GARDEN_BUILD_DIR || join(root, '.pio', 'build', 'esp32dev_sim');
+const build = process.env.GARDEN_BUILD_DIR || join(root, '.pio', 'build', 'esp32dev');
 const num = (k, d) => (process.env[k] ? Number(process.env[k]) : d);
 const opts = { stepTimeoutMs: num('STEP_TIMEOUT_MS', 60000), scenarioTimeoutMs: num('SCENARIO_TIMEOUT_MS', 300000), maxStopLatencyMs: num('MAX_STOP_LATENCY_MS', 1500) };
 const connectTimeoutMs = num('CONNECT_TIMEOUT_MS', 10000);
@@ -56,7 +56,7 @@ try {
 
 const results = [];
 if (!image) {
-  for (const f of files) results.push({ name: basename(f, '.test.yaml'), status: 'BLOCKED', reason: 'firmware image not found in ' + build + ' (run pio run -e esp32dev_sim first)' });
+  for (const f of files) results.push({ name: basename(f, '.test.yaml'), status: 'BLOCKED', reason: 'firmware image not found in ' + build + ' (run pio run -e esp32dev first)' });
 } else {
   let blocked = null;
   for (const f of files) {

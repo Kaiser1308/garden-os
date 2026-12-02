@@ -21,20 +21,22 @@
 - `simulation/velxio/run.mjs`: chạy lại `simulation/scenarios/*.test.yaml` (các bước `wait-serial`, `write-serial`, `delay`, `expect-pin`), ghi log serial vào `simulation/out/*.velxio.serial.log`.
 - `diagram.json` (định dạng sơ đồ cũ) chỉ còn là **tài liệu đi dây tham chiếu**, runner không dùng; bảng pin bên dưới và `docs/wiring/*.svg` là nguồn chính.
 
-### Mô phỏng chính binary PlatformIO (env `esp32dev_sim`)
-Lệnh: `pio run -e esp32dev_sim && node simulation/velxio/run.mjs` (mặc định runner nạp `.pio/build/esp32dev_sim/firmware.factory.bin`; `VELXIO_FIRMWARE_B64_FILE` hoặc `GARDEN_BUILD_DIR` để chọn binary khác). `simulation/run.sh` hiện vẫn dùng đường build bằng toolchain Velxio (`compile.mjs`) và ghi chú điều đó.
+### Mô phỏng chính binary PlatformIO (env `esp32dev`, 160 MHz; quyết định Issue #3, 2026-12-02)
+Lệnh: `pio run -e esp32dev && node simulation/velxio/run.mjs` hoặc `sh simulation/run.sh`. **Velxio nạp đúng artifact PlatformIO của `esp32dev` (`.pio/build/esp32dev/firmware.factory.bin`), không còn binary riêng cho mô phỏng** (`GARDEN_BUILD_DIR`/`VELXIO_FIRMWARE_B64_FILE` vẫn chọn được binary khác). Env `esp32dev_sim` đã bị xóa.
 
-**Nguyên nhân panic trước đây** ("Guru Meditation Error ... Cache error / Cache disabled but cached memory region accessed", EXCCAUSE 0x7, cả hai lõi trong `esp_cpu_wait_for_intr` của task IDLE): thư viện Arduino dựng sẵn khởi động CPU ở 160 MHz (`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=160`), rồi `app_main()` của core Arduino (`cores/esp32/main.cpp`) gọi `setCpuFrequencyMhz(F_CPU / 1000000)` với `F_CPU` = 240 MHz của board `esp32dev`. Đã chứng minh: việc đổi xung nhịp lúc chạy này là tác nhân gây lỗi (A/B bên dưới). Cơ chế bên trong QEMU `esp32-picsimlab` của Velxio mới là giả thuyết: đã quan sát loopTask (CPU1) bị treo trong khi ipc0 chạy trên CPU0 (task watchdog báo sau ~13 s); "Cache error" nhiều khả năng là một ngắt mức 5 (có lẽ interrupt watchdog) bị bộ xử lý ngắt của IDF phân loại nhầm khi bit trạng thái TG1 WDT đọc ra 0 (dòng "Core  / panic'ed" trống cho thấy không có lỗi cache thật được chốt). Bản build Velxio không bị vì nó dùng `app_main` riêng và sdkconfig 240 MHz, không đổi xung nhịp. Bằng chứng: cùng mã nguồn, cùng thư viện, chỉ thêm `board_build.f_cpu = 160000000L` thì kịch bản chuyển từ FAIL sang PASS. Không phải do phiên bản IDF (đã thử 2 phiên bản).
+**Kết quả (2026-12-02, commit 32bdda9 + thay đổi chưa commit lúc chạy, ảnh Velxio image ID `b224e202…`):** `pio run -e esp32dev` SUCCESS; mô phỏng **11/11 SIM PASS** trên chính artifact này. SHA-256: `firmware.bin` 70eb443fd4eb0651e4528ce8ed51aee270604d22869800c7bcf164bc4a0288f1; `firmware.factory.bin` 260663d1995b7b1d021933185b06480e54f99a572355caca5b5d5db9c94205de; `firmware.elf` d5caf637b65970aa26739d437a89da553026ffc28cebd453df36e38b356d54d7; ảnh flash 4 MB gửi vào emulator 75ddf174108aa4b4025c1f78059c1e973473a009547adf80eb59615d20b58d07. Toolchain: PlatformIO Core 6.2.0, pioarduino 55.03.39 (Arduino-ESP32 3.3.9, IDF 5.5.4). Chạy trực tiếp `node simulation/velxio/run.mjs` vì container sẵn có publish `0.0.0.0` nên `run.sh` từ chối (BLOCKED).
+**Chẩn đoán watchdog:** không có lỗi feed; log boot vẫn có `task_wdt: esp_task_wdt_init: TWDT already initialized` và `esp_task_wdt_reset: task not found` (từ ngoài mã dự án, **chưa giải thích**, xác nhận trên board thật), `WDT add=0 subscribed=1`. Watchdog không bị nới.
 
-`[env:esp32dev_sim]` chỉ khác `esp32dev` ở `f_cpu` (160 MHz); watchdog, PSRAM và guard `GARDEN_LED_PROTOTYPE` giữ nguyên. **Không nạp env này lên board thật**; binary phần cứng vẫn là `esp32dev` (240 MHz), nên binary mô phỏng không trùng byte với binary phần cứng: báo cáo phải ghi rõ env nào được mô phỏng. `pio run` (không `-e`) dựng cả hai env.
+**Nguyên nhân panic ở 240 MHz** ("Guru Meditation Error ... Cache error / Cache disabled but cached memory region accessed", EXCCAUSE 0x7, cả hai lõi): thư viện Arduino dựng sẵn khởi động CPU ở 160 MHz, rồi `app_main()` của core Arduino gọi `setCpuFrequencyMhz(F_CPU / 1000000)` với `F_CPU` = 240 MHz của board `esp32dev`. Việc đổi xung nhịp lúc chạy là tác nhân gây lỗi (A/B: cùng mã nguồn, chỉ thêm `board_build.f_cpu = 160000000L` thì FAIL → PASS; không phải do phiên bản IDF). Cơ chế bên trong QEMU `esp32-picsimlab` vẫn là giả thuyết.
 
-### Binary production `esp32dev` (240 MHz): blocker tái lập được (Issue #3, kiểm 2026-12-02, commit 7c95b0a)
+**Còn lại:** 160 MHz là mục tiêu phát triển/bàn thử LED, **chưa được chấp nhận cho thực địa**: cần số đo trên bàn thử LED do chủ sở hữu duyệt (PBKDF2, Wi-Fi, thời gian, STOP) tại Issue #14. Profile chẩn đoán `[env:esp32dev_240_diag]` (240 MHz) giữ lại để tái lập blocker; **không nạp lên board**.
+
+### Profile chẩn đoán `esp32dev_240_diag` (240 MHz, cũ là binary production): blocker tái lập được (Issue #3, kiểm 2026-12-02, commit 7c95b0a)
 - **Kết quả: FAIL (blocker), không phải PASS.** Binary `esp32dev` chạy trong Velxio QEMU boot tới dòng `GARDEN_OS_BOOT state=LOCKED outputs=OFF` và `WDT add=0 subscribed=1`, rồi panic ngay: `Guru Meditation Error: Core / panic'ed (Cache error). Cache disabled but cached memory region accessed`, EXCCAUSE 0x7, cả hai lõi; runner báo `SIM FAIL 01_safe_boot: timeout waiting for serial "LOCKED"` (exit 1). Dòng `ELF file SHA256: afe50d09f` trong panic khớp `.pio/build/esp32dev/firmware.elf`, xác nhận đúng binary này được nạp.
-- Lệnh tái lập: `pio run -e esp32dev && SIM_ENV=esp32dev sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` (hoặc `GARDEN_BUILD_DIR=.pio/build/esp32dev node simulation/velxio/run.mjs simulation/scenarios/01_safe_boot.test.yaml`). Log: `simulation/out/01_safe_boot.velxio.serial.log`.
+- Lệnh tái lập: `pio run -e esp32dev_240_diag && SIM_ENV=esp32dev_240_diag sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` (hoặc `GARDEN_BUILD_DIR=.pio/build/esp32dev_240_diag node simulation/velxio/run.mjs simulation/scenarios/01_safe_boot.test.yaml`). Log: `simulation/out/01_safe_boot.velxio.serial.log`.
 - Hash (sha256): `esp32dev/firmware.factory.bin` 10bc3af0ac41e680baf579cd7632a45fc387e1a31a3f410c669c142ba66f7e94; `esp32dev/firmware.elf` afe50d09f76741c7ed89657a8b274d84aaa51da769f70309c7fd17f2beb11026; `esp32dev_sim/firmware.factory.bin` 1fbe24eab074cdc42b0d31ff992436bf6052300af526e3fe052ab260fd1767f9; `esp32dev_sim/firmware.elf` 41a2af81cd8e02c5c33ec819ae3fb63ddd1f9ee89f3d31e12635431300779666. Môi trường: pioarduino 55.03.39 (Arduino-ESP32 3.3.9, IDF 5.5.4), Velxio image `ghcr.io/davidmonterocrespo24/velxio@sha256:b224e20282c676bf7622c95cc710e6eabe9bc01341c891c87564035bcc060cd8` (tag :master tại thời điểm chạy).
 - Khác biệt duy nhất giữa hai env là `board_build.f_cpu` (240 MHz so với 160 MHz); cùng mã nguồn, cờ, thư viện. Cơ chế nội bộ QEMU vẫn là giả thuyết (xem trên).
-- **Khoảng trống phủ (coverage gap):** logic firmware chạy ở 240 MHz chưa từng được mô phỏng; mô phỏng `esp32dev_sim` 11/11 PASS là *tương đương nguồn / khác cấu hình xung nhịp*, KHÔNG phải "binary chính xác". Bù bằng: host unit 142 case (logic), kiểm thử bàn thử LED trên board thật (Issue #14, chưa thực hiện) cho binary 240 MHz. Chưa thử emulator khác (Espressif QEMU, PICSimLab); không thay đổi watchdog production để né lỗi.
-- **Quyết định thuộc chủ sở hữu:** (a) ghim `esp32dev` về 160 MHz để binary mô phỏng = binary nạp board (đổi hiệu năng/điện năng; cần đo PBKDF2/Wi-Fi), hoặc (b) giữ 240 MHz và chấp nhận khoảng trống trên. Mặc định giữ (b) cho đến khi có quyết định.
+- Hash/khoảng trống ở trên là của lần kiểm cũ (binary 240 MHz tên `esp32dev` lúc đó); bây giờ binary nạp board và binary mô phỏng là một (160 MHz).
 
 ## Runner Velxio: bất biến, báo cáo, cổng CI (Issue #4)
 **Kết quả có 3 trạng thái:** PASS (exit 0), FAIL (exit 1: chạy được nhưng sai, emulator rớt/crash, vi phạm bất biến, quá thời gian), **BLOCKED** (exit 2: không chạy được, ví dụ thiếu Docker/Node/pio, không kết nối được emulator, thiếu firmware; *không chứng minh gì*, không phải PASS).
@@ -49,9 +51,51 @@ Lệnh: `pio run -e esp32dev_sim && node simulation/velxio/run.mjs` (mặc đị
 
 **Windows:** dùng WSL2 (Ubuntu) với Docker Desktop bật tích hợp WSL; trong WSL cài `pipx install platformio`, Node 22 (nvm), rồi `sh simulation/run.sh` từ thư mục repo. Cổng 3080 chỉ ở loopback; trình duyệt Windows thường vẫn truy cập được `http://127.0.0.1:3080` qua chuyển tiếp localhost của WSL2 (chưa kiểm chứng trên Windows trong phiên này).
 
-**CI (`.github/workflows/ci.yml`):** mỗi push/PR chạy host test + tự kiểm tra runner và build `esp32dev` + `esp32dev_sim` (kèm sha256). Mô phỏng chỉ chạy khi kích hoạt tay (`workflow_dispatch`, `simulation=true`); BLOCKED làm job fail (không bao giờ xanh), `summary` ghi "NOT RUN" cho mô phỏng và "NOT PERFORMED" cho bàn thử/thủy lực. Workflow chưa được chạy trên GitHub trong phiên này (chỉ kiểm cú pháp YAML cục bộ); cần xác nhận ở lần push đầu.
+**CI (`.github/workflows/ci.yml`):** mỗi push/PR chạy host test + tự kiểm tra runner và build `esp32dev` (kèm sha256 `firmware.bin` và `firmware.factory.bin`). Mô phỏng chỉ chạy khi kích hoạt tay (`workflow_dispatch`, `simulation=true`); BLOCKED làm job fail (không bao giờ xanh), `summary` ghi "NOT RUN" cho mô phỏng và "NOT PERFORMED" cho bàn thử/thủy lực. Workflow chưa được chạy trên GitHub trong phiên này (chỉ kiểm cú pháp YAML cục bộ); cần xác nhận ở lần push đầu.
 
 **Việc của chủ sở hữu:** token Wokwi từng lộ (theo Issue #4) phải được thu hồi/xoay ở tài khoản Wokwi nếu chưa làm. Kiểm tra lịch sử git cục bộ (`git log --all -p`) không thấy chuỗi dạng token `wok_...`, nhưng không kiểm được nơi khác (chat, log CI cũ).
+
+## Velxio MCP và chỉnh sửa mạch tương tác (Issue #11)
+**Phạm vi:** công cụ hỗ trợ dựng/xuất mạch cho agent. Không phải kiểm thử firmware, không xác nhận điện, không thêm vùng vật lý hay kích hoạt phần cứng. Kiểm thử firmware vẫn là `simulation/velxio/run.mjs` (WebSocket). Kiểm tra ngày 2026-12-02 trên ảnh ghim digest `b224e202…` (Velxio MCP server 1.30.0).
+
+### Cách chạy (localhost, không token/quota)
+MCP của ảnh này **chỉ dùng được qua stdio**: docstring nói có SSE ở `/mcp` nhưng `main.py` không gắn route đó (`/mcp/sse` trả về trang SPA). Server được khởi chạy trong container:
+```
+docker exec -i -w /app velxio python -c "from app.mcp.server import mcp; mcp.run('stdio')"
+```
+Cấu hình agent (mẫu; **chưa thử với agent nào thật**: chỉ lệnh stdio ở trên được kiểm bằng client trong `simulation/mcp/client.mjs`). Không tự sửa cấu hình toàn cục; chủ sở hữu tự thêm:
+- Claude Code: `claude mcp add velxio -- docker exec -i -w /app velxio python -c "from app.mcp.server import mcp; mcp.run('stdio')"`
+- Codex (`~/.codex/config.toml`): `[mcp_servers.velxio]` với `command = "docker"`, `args = ["exec","-i","-w","/app","velxio","python","-c","from app.mcp.server import mcp; mcp.run('stdio')"]`
+- Cursor (`.cursor/mcp.json`): `{"mcpServers":{"velxio":{"command":"docker","args":[…như trên…]}}}`
+
+Container `velxio` phải đang chạy (`sh simulation/run.sh` tạo nó, ghim digest, cổng 127.0.0.1). Lưu ý: container dùng khi kiểm tra này là container có sẵn, publish `0.0.0.0:3080` (cùng image ID với digest ghim nhưng KHÔNG phải loopback); `run.sh` sẽ từ chối nó, cần `VELXIO_RECREATE=1` hoặc cổng khác.
+
+### Tái lập
+```
+node simulation/mcp/run.mjs            # import -> update_circuit -> export_vlx/export_wokwi_json -> compile probe (exit 0 / 1 / 2 BLOCKED)
+node --test simulation/test/mcp-circuit.test.mjs   # ánh xạ diagram.json, không cần Docker (chạy trong CI)
+```
+Đầu ra: `simulation/out/mcp/{transcript.json,summary.json,garden.vlx,export.wokwi.json}`. Mở `garden.vlx` trong editor (`http://127.0.0.1:3080/editor` → Open project). Ảnh thật: `docs/wiring/velxio_editor_mcp_import.png` (ESP32 DevKit V1, 2 relay, 2 điện trở, 2 LED đã hiển thị, dây đã nối; bố cục do giữ nguyên tọa độ `diagram.json` nên chồng chéo; chưa kiểm từng dây bằng tay).
+
+### MCP làm được / không làm được (đã quan sát)
+| Công cụ | Kết quả |
+|---|---|
+| `import_wokwi_json` | Chạy, nhưng **nhận sai board**: `board-esp32-devkit-c-v4` không có trong bảng ánh xạ nên rơi về `arduino:avr:uno` (lỗi upstream, ghi ở `summary.json`) |
+| `update_circuit` / `create_circuit` | Chạy; script dùng để sửa board, linh kiện và dây (kết quả khớp `mapDiagram`) |
+| `export_vlx` / `import_vlx` | Chạy; vòng xuất→nhập giữ nguyên dây, mang theo 34 tệp nguồn thật; **chỉ nhận board đã đổi thành `wokwi-esp32-devkit-v1`** |
+| `export_wokwi_json` | Chạy |
+| `compile_project` / `run_project` | AVR thử nghiệm biên dịch được; **ESP32 không được**: `Platform 'esp32:esp32' not found` (arduino-cli của MCP không có core ESP32; route backend `/api/compile/start` dùng bộ ESP-IDF đóng gói sẵn nên `compile.mjs` vẫn chạy). `run_project` chỉ biên dịch, không chạy |
+| chạy firmware, đọc serial/chân, assert | **Không có công cụ MCP nào** (9 công cụ: compile_project, run_project, import/export_wokwi_json, import/export_vlx, create/update_circuit, generate_code_files). Dùng `run.mjs` |
+
+### Ánh xạ `diagram.json` → Velxio (`simulation/mcp/circuit.mjs`)
+`diagram.json` giữ nguyên là nguồn đi dây tham chiếu; bảng pin và SVG phía trên không đổi. Bản dựng cho Velxio là **vật thay thế để mô phỏng**, không phải sơ đồ đi dây tham chiếu cho phần cứng, chưa được kiểm chứng điện:
+- `board-esp32-devkit-c-v4` → `wokwi-esp32-devkit-v1` (bố cục chân khác; GPIO25/26 có ở cả hai); `5V` → `VIN`.
+- `wokwi-relay-module` → relay SPDT trần `relay` của Velxio (chân COIL+/COIL−/COM/NO/NC), `coil_voltage=3.3`, `coil_resistance=1000` (cuộn 5 V mặc định kéo ở 75 % = 3,75 V nên chân GPIO 3,3 V không bao giờ đóng được). IN→COIL+, GND→COIL−; dây VCC của module không có chân tương ứng nên **bị bỏ và được liệt kê**. Đây không phải module relay thật.
+- `wokwi-logic-analyzer` (và 3 dây) bị bỏ, được liệt kê: không có trong catalog, runner đã đọc `gpio_change`.
+- Catalog có `pushbutton`, `ds1307`, `ds3231` (nút/RTC có thể thêm sau; chưa thêm). Không bỏ im lặng bất cứ thứ gì: test kiểm mọi dây hoặc được ánh xạ hoặc được liệt kê.
+
+### Phương án không dùng MCP (fallback)
+`sh simulation/run.sh` (build + chạy kịch bản), `node simulation/velxio/compile.mjs` (biên dịch bằng toolchain Velxio), và nhập tay `garden.vlx` hoặc dựng mạch trong editor. Chưa dùng Playwright để chạy kịch bản mạch; chưa chạy firmware trong editor đã nhập (ngoài phạm vi: kiểm thử firmware thuộc `run.mjs`).
 
 ## Bảng pin mapping
 | Chức năng | Chân ESP32 | Nối tới | Dây (màu trong sơ đồ) |
@@ -98,7 +142,7 @@ Xác nhận vị trí chân theo đúng bo của bạn (sơ đồ minh họa).
 Chỉ là sơ đồ mô phỏng/tham chiếu; **không lắp relay thật nếu chưa được chủ sở hữu duyệt.** Đối chiếu bảng pin ở trên và `diagram.json`; mỗi hàng bảng là một dây.
 
 ## Giới hạn đã biết / blocker
-- Trạng thái chạy mô phỏng (Velxio, 2026-12-02): 11/11 PASS trên binary PlatformIO `esp32dev_sim` (xem README, docs/ROADMAP.md). Wokwi đã bị loại bỏ (hết quota gói miễn phí; thay bằng công cụ tự host).
+- Trạng thái chạy mô phỏng (Velxio, 2026-12-02): 11/11 PASS trên binary PlatformIO `esp32dev` (160 MHz, cùng artifact với board) (xem README, docs/ROADMAP.md). Wokwi đã bị loại bỏ (hết quota gói miễn phí; thay bằng công cụ tự host).
 - Mô phỏng chạy gần thời gian thực (kịch bản 03 mất ~63 s). Runner theo dõi mọi sự kiện `gpio_change` kèm dấu thời gian; chân chưa từng được quan sát là **UNKNOWN** (không còn coi là 0): `expect-pin` trên chân UNKNOWN báo FAIL sau tối đa 1,5 s chờ.
 - `reboot` là reset phần mềm, không thay thế kiểm thử mất điện/brown-out. Mô phỏng NVS là flash ảo, không chứng minh độ bền ghi hay mất điện giữa chừng.
 - Phát hiện nhờ mô phỏng: tràn stack của loop task khi tạo cấu hình lần đầu (nay `SET_LOOP_TASK_STACK_SIZE(16 KB)`, còn trống tối thiểu ~10.8 KB trong mô phỏng; lệnh `stack` in giá trị này, phải đo lại trên phần cứng).

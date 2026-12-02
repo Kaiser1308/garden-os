@@ -10,7 +10,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 |---|---|---|---|
 | #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP chưa gắn (main.cpp dùng NoStopInput) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
 | #2 DS3231/NTP + ngân sách ngày bền | P0 | Chưa gắn: main.cpp dùng NullClock, không attach Budget | không |
-| #3 Binary PlatformIO / emulator | P0 | Một phần: `esp32dev_sim` 11/11 PASS; binary production `esp32dev` (240 MHz) **FAIL tái lập được** (panic ngay sau boot, hash + lệnh trong docs/SIMULATION.md); fallback = esp32dev_sim + host test; chờ chủ sở hữu chọn 160 MHz hay chấp nhận khoảng trống | quyết định của chủ sở hữu |
+| #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **11/11 PASS** (SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 giữ mở | số đo bàn thử LED (chủ sở hữu) |
 | #4 Runner Velxio + cổng CI | P1 | Hầu hết xong (nhánh feat/4-harden-velxio-runner): ảnh ghim digest, loopback, UNKNOWN pin, bất biến liên tục, độ trễ dừng, PASS/FAIL/BLOCKED + report.json, 16 test runner, workflow CI; **chưa chạy workflow trên GitHub**, chưa kiểm offline thật, owner xoay token Wokwi | không |
 | #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); chưa benchmark trên board | không |
 | #6 HTTP + LAN | P1 | Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng | #5 (benchmark) cho nghiệm thu |
@@ -18,7 +18,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #8 Event log bền + phục hồi mất điện | P1 | Chưa làm: log chỉ RAM | #1, #2 cho nghiệm thu thực địa |
 | #9 Operator dashboard | P1 | Chưa làm | #5, #6 (có thể làm UI với mock song song) |
 | #10 Admin dashboard | P2 | Chưa làm | #7, #9 |
-| #11 Velxio MCP | P2 | Chưa làm | #4 |
+| #11 Velxio MCP | P2 | Đã đánh giá (2026-12-02, nhánh feat/11-velxio-mcp, xếp chồng trên #4): MCP chỉ qua stdio trong container; import nhận sai board, không có công cụ chạy/serial/pin, compile ESP32 qua MCP không có (core thiếu); dựng được `garden.vlx` hiển thị ESP32+2 relay+2 LED; `node simulation/mcp/run.mjs` + 8 test offline. Chưa thử Codex/Cursor, chưa thêm nút/RTC, chưa kiểm điện. Xem docs/SIMULATION.md | #4 |
 | #12 Simulator lõi dùng chung | P2 | Chưa làm | ngữ nghĩa #1/#2 (harness host có thể song song) |
 | #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Chưa làm (chỉ có sơ đồ LED + relay ảo) | số đo/ảnh từ chủ sở hữu |
 | #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
@@ -32,7 +32,7 @@ Mỗi báo cáo ghi riêng từng dòng: host unit, build ESP32 (từng env), m�
 ## Checklist PR
 - [ ] Đọc issue + phụ thuộc; không viết lại phần đã xong.
 - [ ] `sh tests/run.sh` pass; thêm test hồi quy cho thay đổi hành vi.
-- [ ] `pio run` (cả `esp32dev` và `esp32dev_sim`) nếu động tới firmware.
+- [ ] `pio run -e esp32dev` nếu động tới firmware.
 - [ ] `sh simulation/run.sh` nếu đổi firmware/pin/serial/an toàn; cập nhật `simulation/scenarios/`, `diagram.json`, bảng pin, SVG.
 - [ ] Giữ LED guard, bất biến trong AGENTS.md; không có secret/token trong code, log, tài liệu.
 - [ ] Cập nhật README (ma trận kiểm thử), TEST_RESULTS.txt, mục issue map này và ROADMAP với kết quả thật.

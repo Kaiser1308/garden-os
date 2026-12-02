@@ -129,5 +129,5 @@ PASS boot id exposed; missing entropy denies sessions
 Scope: host logic only. This does NOT cover GPIO, serial, ESP32 toolchain, simulation, LED bench or hydraulics.
 Other results (separate lines, see docs/ROADMAP.md):
 - ESP32 build: pio run SUCCESS (pioarduino 55.03.39, RAM 26.7%, Flash 76.2%)
-- Simulation (PlatformIO binary of env esp32dev_sim, Velxio): 11/11 PASS; Wi-Fi/HTTP not simulated
+- Simulation (PlatformIO binary of env esp32dev, 160 MHz, same artifact as the board build, Velxio; 2026-12-02): 11/11 PASS; Wi-Fi/HTTP not simulated
 - LED bench / hydraulic: not performed

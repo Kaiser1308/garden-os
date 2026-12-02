@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Simulation runner self-test (fake emulator, negative tests)
-        run: node --test simulation/test/runner.test.mjs
+        run: node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs
   firmware-build:
     runs-on: ubuntu-latest
     steps:
@@ -38,9 +38,9 @@ jobs:
           key: pio-${{ hashFiles('platformio.ini') }}
       - run: pip install platformio==6.2.0
       - name: Build production and sim-only envs
-        run: pio run -e esp32dev -e esp32dev_sim
+        run: pio run -e esp32dev
       - name: Record artifact hashes
-        run: sha256sum .pio/build/esp32dev/firmware.bin .pio/build/esp32dev_sim/firmware.factory.bin | tee "$GITHUB_STEP_SUMMARY"
+        run: sha256sum .pio/build/esp32dev/firmware.bin .pio/build/esp32dev/firmware.factory.bin | tee "$GITHUB_STEP_SUMMARY"
   simulation:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.simulation }}
     runs-on: ubuntu-latest

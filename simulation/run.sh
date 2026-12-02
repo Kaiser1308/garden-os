@@ -4,7 +4,7 @@
 # Usage: sh simulation/run.sh [scenario.test.yaml ...]
 # Exit: 0 = PASS, 1 = FAIL (built/ran and something is wrong), 2 = BLOCKED (could not run; NOTHING was proven). Report: simulation/out/report.{json,txt}
 # env: VELXIO_URL (default http://127.0.0.1:3080) VELXIO_IMAGE (default: pinned digest below) VELXIO_CONTAINER (velxio) VELXIO_PORT (3080)
-#      VELXIO_RECREATE=1 (replace a container with the wrong image/binding; named volumes keep the caches) SIM_ENV (esp32dev_sim)
+#      VELXIO_RECREATE=1 (replace a container with the wrong image/binding; named volumes keep the caches) SIM_ENV (esp32dev)
 set -u
 cd "$(dirname "$0")/.."
 PORT=${VELXIO_PORT:-3080}
@@ -22,7 +22,7 @@ docker info >/dev/null 2>&1 || blocked "docker daemon not reachable"
 echo "tools: node $(node --version), $(pio --version), $(docker --version)"
 
 # Build both envs. A build failure is a real FAIL, not BLOCKED.
-pio run -e esp32dev -e esp32dev_sim || { echo "FAIL: BUILD FAILED"; exit 1; }
+pio run -e esp32dev || { echo "FAIL: BUILD FAILED"; exit 1; }
 
 # Container: bound to loopback only, named volumes so the multi-GB board-core/compiler caches survive recreation.
 want_bind="127.0.0.1:$PORT"
@@ -55,9 +55,9 @@ fi
 VELXIO_IMAGE_DIGEST=$(docker inspect --format '{{.Image}}' "$C" 2>/dev/null || echo unknown)
 export VELXIO_IMAGE_DIGEST VELXIO_URL="$URL"
 
-# SIM_ENV selects which PlatformIO binary is simulated (default esp32dev_sim). SIM_ENV=esp32dev is the exact 240 MHz production
-# binary, a KNOWN FAIL in Velxio QEMU (Issue #3, docs/SIMULATION.md); use it only to reproduce that blocker. Never flash esp32dev_sim.
-SIM_ENV=${SIM_ENV:-esp32dev_sim}
+# SIM_ENV selects which PlatformIO binary is simulated (default esp32dev: the same 160 MHz artifact that is built for the board, Issue #3).
+# SIM_ENV=esp32dev_240_diag is the old 240 MHz profile, a KNOWN FAIL in Velxio QEMU; use it only to reproduce that blocker (pio run -e esp32dev_240_diag first).
+SIM_ENV=${SIM_ENV:-esp32dev}
 export GARDEN_BUILD_DIR=${GARDEN_BUILD_DIR:-.pio/build/$SIM_ENV}
-echo "NOTE: simulating the PlatformIO binary of env $SIM_ENV ($GARDEN_BUILD_DIR). The 240 MHz production env esp32dev is built but only esp32dev_sim (160 MHz) passes (see docs/SIMULATION.md)."
+echo "NOTE: simulating the PlatformIO binary of env $SIM_ENV ($GARDEN_BUILD_DIR), the exact artifact built by 'pio run -e esp32dev' (160 MHz)."
 node simulation/velxio/run.mjs "$@"
