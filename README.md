@@ -23,7 +23,7 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 | Build ESP32 | `pio run` (env `esp32dev`, 160 MHz) | **PASS**; RAM 26.7%, Flash 76.2% (998208 / 1310720 B) | Flash còn ít chỗ |
 | Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 13/13** (gồm STOP vật lý 12, 13; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
 | Mô phỏng, profile chẩn đoán `esp32dev_240_diag` (240 MHz) | `pio run -e esp32dev_240_diag && SIM_ENV=esp32dev_240_diag sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` | **FAIL (blocker tái lập, Issue #3)**: panic "Cache disabled but cached memory region accessed" ngay sau boot | Binary mô phỏng ≠ binary nạp board; xem docs/SIMULATION.md |
-| Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs` | **PASS 16/16** (gồm test âm; đã thử đột biến) | Không cần Docker |
+| Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs` | **PASS 32/32** (số test case của hai file; gồm test âm; đã thử đột biến) | Không cần Docker |
 | Bàn thử LED / phần cứng thật | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
 | Thủy lực | thủ công | **CHƯA THỰC HIỆN** | Issue #14 |
 

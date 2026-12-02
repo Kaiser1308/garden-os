@@ -5,7 +5,8 @@
 //
 // Honest limits: software cannot act while the CPU is hung - that needs the hardware watchdog + independent STOP
 // power cut (docs/HARDWARE.md). A stall is only *detected* after the loop resumes. GPIO state is a command, not
-// confirmation of valve position or flow.
+// confirmation of valve position or flow: the output readback is the pad level only. The physical STOP input is debounced
+// fail-closed (assert immediate, release after 50 ms of continuous healthy). An unarmed watchdog or rejected feed => Fault(Watchdog).
 #include "Budget.h"
 #include "EventLog.h"
 #include "TaskQueue.h"

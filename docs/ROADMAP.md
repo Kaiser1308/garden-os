@@ -8,7 +8,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 
 | Issue | Ưu tiên | Trạng thái | Bị chặn bởi |
 |---|---|---|---|
-| #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng 12/13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
+| #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
 | #2 DS3231/NTP + ngân sách ngày bền | P0 | Chưa gắn: main.cpp dùng NullClock, không attach Budget | không |
 | #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 giữ mở | số đo bàn thử LED (chủ sở hữu) |
 | #4 Runner Velxio + cổng CI | P1 | Hầu hết xong (nhánh feat/4-harden-velxio-runner): ảnh ghim digest, loopback, UNKNOWN pin, bất biến liên tục, độ trễ dừng, PASS/FAIL/BLOCKED + report.json, 16 test runner, workflow CI; **chưa chạy workflow trên GitHub**, chưa kiểm offline thật, owner xoay token Wokwi | không |

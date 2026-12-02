@@ -6,13 +6,26 @@ Existing tap connected to available household water supply -> manual isolation v
 ## Power/control
 220 V household outlet -> isolated certified 12 V DC adapter indoors, dry; only low voltage outdoors. Proposed 12V 3A pending actual load, startup, voltage drop and fault load. Fuse and correctly rated cable. 12V -> buck LM2596 adjusted to 5V before connection -> ESP32 DevKit suitable 5V input and relay logic power. GPIO 3.3V only, no 5V/12V into GPIO. Verify relay input compatibility and reset-safe default, DC inductive contact rating. Power circuit per solenoid: +12V -> fuse -> NC latching STOP power interrupt -> COM relay -> NO -> valve positive; valve negative -> 12V return. Flyback diode across DC coil (cathode to +). Proper grounds/isolated interfaces per actual relay. Independent STOP cuts valve power but not controller; auxiliary contact informs firmware. Prevent automatic re-energizing when STOP is released, including stuck GPIO/relay; design/test a suitable rearm interlock. Manual water shutoff required for jammed valve. Hardware watchdog/independent duration cutout consider before unattended use. No mains wiring in wet area; qualified installer for mains.
 
+## STOP input polarity, rearm and independent cutout (design status)
+**Polarity (owner decision, GPIO34).** Healthy = HIGH: the NC auxiliary contact of the latching STOP connects GPIO34 to 3V3, and an external 10k pull-down to GND holds the pin LOW otherwise (GPIO34 has no internal pull). STOP pressed, broken wire or lost 3V3 all read LOW = asserted, so every wiring fault fails closed. Assert is immediate on a single LOW sample; release needs 50 ms of continuous HIGH (kStopReleaseMs). The first sample at boot decides the initial state: the pin is configured before safety.begin(), and STOP held at boot starts latched. STOP needs no authentication and never resumes tasks.
+
+**Watchdog.** If the hardware task watchdog is not armed, or a feed is rejected, the supervisor goes to Fault(Watchdog), outputs OFF and locked; clearFault is refused while the watchdog is unarmed. Timeout stays 5 s with panic reset; the chip boots LOCKED.
+
+**Rearm (3 steps, nothing automatic).** (1) Mechanically release the latching STOP. (2) Serial `rearm`: refused with STOP_ACTIVE while STOP is still asserted and with OUTPUT_ACTIVE while the output pad readback is active; success only clears the latch and the system stays LOCKED. (3) Explicit `unlock`. clearFault applies the same OUTPUT_ACTIVE refusal. The readback is the GPIO pad level (LED-only bench); it is NOT valve position or flow.
+
+**Open items, honestly stated**
+- Stuck-healthy input (contact welded closed, pin shorted to 3V3) cannot be detected in software; needs a second contact or a test pulse. Not built.
+- Independent hardware duration cutout is a DESIGN proposal, NOT built or tested: a timer/supervisor IC drops the relay-driver enable after a maximum time regardless of the MCU, wired so an MCU reset also drops it (and re-arming it needs a deliberate action, not just power-up). Until it exists, a hung or misbehaving MCU/relay is not covered by an independent time limit; do not use unattended.
+- Not measured: command-to-GPIO-OFF <= 100 ms under load. Host tests only prove "one poll pass"; kLoopStallMs = 1000 ms is larger than that target, so real measurement is required. LED bench only, with owner approval (issue #14).
+- No physical valve activation is authorised; STOP polarity and rearm are verified in host tests and simulation only.
+
 ## Proposed GPIO mapping (verify exact DevKit pinout)
 | GPIO | Use |
 |---|---|
 | 25,26 | Valve A/B relay outputs (bench LEDs active HIGH) |
 | 21,22 | RTC SDA/SCL |
 | 32,33 | Zone buttons |
-| 34 | STOP auxiliary input, external pull resistor required |
+| 34 | STOP auxiliary input (healthy = HIGH, external 10k pull-down required; see "STOP input polarity") |
 | 23 | Status LED with resistor |
 | 27,19,18,17,16 | Candidate expansion; verify board conflicts |
 
