@@ -8,6 +8,7 @@
 #include "Esp32Crypto.h"
 #include "Esp32Net.h"
 #include "Provision.h"
+#include "StopDebounce.h"
 #if !defined(GARDEN_LED_PROTOTYPE) || GARDEN_LED_PROTOTYPE != 1
 #error This firmware is a bench-only LED prototype. Relay deployment is not supported.
 #endif
@@ -39,11 +40,13 @@ LedOutput output;
 IrrigationEngine engine(output);
 
 // M5c wiring: every start goes ConfigManager/TaskManager -> engine -> LedOutput (the only GPIO writer).
-// Bench limits, stated honestly: there is NO physical STOP input and NO RTC, so (a) the STOP input is a constant
-// "not asserted" stub, (b) the clock is invalid so schedules never fire, and (c) the daily budget is NOT attached
-// (it would deny every start without a trusted day). The hardware task watchdog IS armed: a hung loop resets the
-// chip, which boots LOCKED with outputs OFF.
-class NoStopInput : public StopInput { public: bool asserted() override { return false; } };
+// Physical STOP: GPIO34 (input-only, no internal pull) with an external 10k pull-down and a normally-closed contact to
+// 3V3. Healthy = HIGH; LOW (pressed, wire break, lost supply) asserts STOP immediately; release needs 50 ms of HIGH and
+// STOP never auto-resumes (release -> rearm -> unlock). Bench limits, stated honestly: there is NO RTC, so (a) the clock
+// is invalid and schedules never fire, and (b) the daily budget is NOT attached (it would deny every start without a
+// trusted day). The hardware task watchdog IS armed: a hung loop resets the chip, which boots LOCKED with outputs OFF.
+class GpioStopSampler : public StopSampler { public: bool healthy() override { return gpio_get_level(GPIO_NUM_34) == 1; } };
+uint32_t nowMs() { return millis(); }
 class NullClock : public WallClock { public: bool valid() const override { return false; } LocalTime now() const override { return LocalTime{0, 0, 0}; } };
 class TaskWatchdog : public HardwareWatchdog {
 public:
@@ -69,7 +72,8 @@ ConfigManager cfg(engine, ids, cfgStore);
 TaskManager tasks(cfg, engine);
 NullClock wallClock;
 Scheduler sched(cfg, tasks, wallClock);
-NoStopInput stopInput;
+GpioStopSampler stopSampler;
+DebouncedStop stopInput(stopSampler, nowMs);
 TaskWatchdog watchdog;
 EventLog events;
 SafetySupervisor safety(engine, tasks, lockStore, stopInput, watchdog);
@@ -87,10 +91,10 @@ void say(const char* text) {
     }
 }
 void status() {
-    char msg[90];
-    snprintf(msg, sizeof(msg), "%s zone=%c remaining_ms=%lu", stateName(engine.state()),
+    char msg[112];
+    snprintf(msg, sizeof(msg), "%s zone=%c remaining_ms=%lu stop=%d latched=%d", stateName(engine.state()),
         engine.activeZone() < 0 ? '-' : static_cast<char>('A' + engine.activeZone()),
-        static_cast<unsigned long>(engine.remainingMs(millis())));
+        static_cast<unsigned long>(engine.remainingMs(millis())), safety.stopActive() ? 1 : 0, safety.stopLatched() ? 1 : 0);
     say(msg);
 }
 const ZoneConfig* zoneForChannel(uint8_t channel) {
@@ -196,6 +200,11 @@ void command(const char* cmd) {
         say(s == Status::Ok ? "OK unlocked (bench)" : s == Status::SafetyFault ? "SAFETY_FAULT" : "STOP_ACTIVE");
         return;
     }
+    if (!strcmp(cmd,"rearm")) {
+        const Status s = safety.rearm(millis());
+        say(s == Status::Ok ? "OK rearmed (still LOCKED)" : s == Status::StopActive ? "STOP_ACTIVE" : s == Status::OutputActive ? "OUTPUT_ACTIVE" : "REJECTED");
+        return;
+    }
     if (!strcmp(cmd,"clearfault")) { say(safety.clearFault(millis()) == Status::Ok ? "OK fault cleared (still LOCKED)" : "REJECTED"); return; }
     if (!strcmp(cmd,"fault")) { safety.raiseFault(FaultReason::Manual, millis()); say("OK fault raised"); return; } // bench: exercises the durable lock
     if (!strcmp(cmd,"stack")) { char m[40]; snprintf(m, sizeof m, "STACK_FREE_MIN %u", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr))); say(m); return; }
@@ -264,7 +273,7 @@ void command(const char* cmd) {
         uint32_t taskId;
         say(startResultName(tasks.enqueue(z->id, secs, TaskSource::Manual, millis(), taskId))); return;
     }
-    say("Commands: unlock | a 5 | b 5 | stop | lock | status | zones | fault | clearfault | reboot | !");
+    say("Commands: unlock | a 5 | b 5 | stop | lock | status | zones | fault | clearfault | rearm | reboot | !");
 }
 void pollSerial() {
     // Bound work per iteration. '!' locks immediately when received, even mid-line.
@@ -284,6 +293,7 @@ void pollSerial() {
 }
 }
 void setup() {
+    gpio_set_direction(GPIO_NUM_34, GPIO_MODE_INPUT); // input-only pad, external pull-down; configured before safety.begin(): the first sample decides the initial STOP state
     output.begin(); engine.begin();
     Serial.begin(115200);
     say("GARDEN_OS_BOOT state=LOCKED outputs=OFF"); // simulation scenarios key on this line
