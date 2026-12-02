@@ -17,7 +17,7 @@ const url = (process.env.VELXIO_URL || 'http://127.0.0.1:3080');
 const wsBase = url.replace(/^http/, 'ws');
 const build = process.env.GARDEN_BUILD_DIR || join(root, '.pio', 'build', 'esp32dev');
 const num = (k, d) => (process.env[k] ? Number(process.env[k]) : d);
-const opts = { stepTimeoutMs: num('STEP_TIMEOUT_MS', 60000), scenarioTimeoutMs: num('SCENARIO_TIMEOUT_MS', 300000), maxStopLatencyMs: num('MAX_STOP_LATENCY_MS', 1500) };
+const opts = { stepTimeoutMs: num('STEP_TIMEOUT_MS', 180000), scenarioTimeoutMs: num('SCENARIO_TIMEOUT_MS', 300000), maxStopLatencyMs: num('MAX_STOP_LATENCY_MS', 1500) };
 const connectTimeoutMs = num('CONNECT_TIMEOUT_MS', 10000);
 const outDir = join(root, 'simulation', 'out');
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');

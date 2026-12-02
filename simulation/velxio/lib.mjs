@@ -74,7 +74,7 @@ export class PinMonitor {
   }
 }
 
-const defaults = { stepTimeoutMs: 60000, scenarioTimeoutMs: 300000, settleMs: 50, observeMs: 1500, maxStopLatencyMs: 1500 };
+export const defaults = { stepTimeoutMs: 180000, scenarioTimeoutMs: 300000, settleMs: 50, observeMs: 1500, maxStopLatencyMs: 1500 };
 
 // connect(handlers) -> Promise<{send(obj), close()}>; handlers = {onMessage(msg), onClose()}. A rejection of connect = BLOCKED.
 export async function runScenario({ name, steps, connect, firmwareB64, opts = {}, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
@@ -95,10 +95,14 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
   };
   let link;
   try { link = await connect(handlers); } catch (e) { return done('BLOCKED', 'cannot reach the emulator: ' + e.message); }
-  link.send({ type: 'start_esp32', data: { board: 'esp32', firmware_b64: firmwareB64 } });
   // The STOP contact is part of the circuit, closed (GPIO34 HIGH = healthy) unless the scenario opens it with leading set-pin steps.
   const initialPins = new Map([[STOP_PIN, 1]]);
   for (const s of steps) { if (s.op !== 'set-pin') break; initialPins.set(Number(s.arg.name), Number(s.arg.value)); }
+  // Velxio has no "set pad before the CPU runs" message (esp32_gpio_in is dropped until the worker runs). The one pre-boot channel is bus_map.pulls
+  // in start_esp32, which the worker applies BEFORE it announces "booted"; the contact is declared there as a pull of the same level, and the
+  // esp32_gpio_in below then injects the same level. Ordering against the guest's first sample is not guaranteed by the API (see docs/SIMULATION.md).
+  const pulls = [...initialPins].filter(([, v]) => v === 0 || v === 1).map(([pin, v]) => ({ pin, pull: v ? 'up' : 'down', owner: 'stop-contact' }));
+  link.send({ type: 'start_esp32', data: { board: 'esp32', firmware_b64: firmwareB64, bus_map: { pulls } } });
   for (const [pin, state] of initialPins) if (state === 0 || state === 1) link.send({ type: 'esp32_gpio_in', data: { pin, state } });
   const check = () => {
     if (failure) throw new Error(failure);

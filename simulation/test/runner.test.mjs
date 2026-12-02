@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseScenario, runScenario, PinMonitor, overall, exitCode } from '../velxio/lib.mjs';
+import { parseScenario, runScenario, PinMonitor, overall, exitCode, defaults } from '../velxio/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fast = { stepTimeoutMs: 300, scenarioTimeoutMs: 5000, settleMs: 5, observeMs: 80, maxStopLatencyMs: 200 };
@@ -148,6 +148,7 @@ test('STOP contact defaults to closed (GPIO34 HIGH) before any step runs, so old
   assert.equal(r.status, 'PASS', r.reason);
   assert.deepEqual(gpioIn(link), [[34, 1]]);
   assert.equal(link.sent[0].type, 'start_esp32');
+  assert.deepEqual(link.sent[0].data.bus_map.pulls, [{ pin: 34, pull: 'up', owner: 'stop-contact' }], 'pad level is also declared in start_esp32 (before the guest runs)');
 });
 
 test('leading set-pin 34=0 starts the scenario with the contact OPEN (no HIGH is ever driven)', async () => {
@@ -155,6 +156,7 @@ test('leading set-pin 34=0 starts the scenario with the contact OPEN (no HIGH is
   const r = await run([setPin(34, 0), { op: 'wait-serial', arg: 'BOOT' }], ({ msg, h, link: l }) => { link = l; if (msg.type === 'start_esp32') serial(h, 'BOOT'); });
   assert.equal(r.status, 'PASS', r.reason);
   assert.deepEqual(gpioIn(link), [[34, 0]]);
+  assert.deepEqual(link.sent[0].data.bus_map.pulls, [{ pin: 34, pull: 'down', owner: 'stop-contact' }]);
 });
 
 test('set-pin in the middle of a scenario drives the pad at that moment', async () => {
@@ -183,3 +185,5 @@ test('physical STOP scenarios 12 and 13 exist and use the contact', () => {
   assert.equal(s13[0].op, 'set-pin');
   assert.equal(s13[0].arg.value, '0');
 });
+
+test('default step timeout is 180 s (scenario 10 PBKDF2 benchmark takes ~67 s in QEMU)', () => { assert.equal(defaults.stepTimeoutMs, 180000); });

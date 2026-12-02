@@ -21,7 +21,7 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 |---|---|---|---|
 | Host unit | `sh tests/run.sh` | **PASS 142 case / 11 suite** (11 engine, 26 config, 30 tasks, 14 budget, 11 safety, 11 storage, 7 persist, 12 api, 6 http, 8 crypto, 6 gateway); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
 | Build ESP32 | `pio run` (env `esp32dev`, 160 MHz) | **PASS**; RAM 26.7%, Flash 76.2% (998208 / 1310720 B) | Flash còn ít chỗ |
-| Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 11/11** với runner mới (chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
+| Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 13/13** (gồm STOP vật lý 12, 13; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
 | Mô phỏng, profile chẩn đoán `esp32dev_240_diag` (240 MHz) | `pio run -e esp32dev_240_diag && SIM_ENV=esp32dev_240_diag sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` | **FAIL (blocker tái lập, Issue #3)**: panic "Cache disabled but cached memory region accessed" ngay sau boot | Binary mô phỏng ≠ binary nạp board; xem docs/SIMULATION.md |
 | Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs` | **PASS 16/16** (gồm test âm; đã thử đột biến) | Không cần Docker |
 | Bàn thử LED / phần cứng thật | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
@@ -30,7 +30,7 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 Mô phỏng không bao giờ thay thế kiểm thử phần cứng. Không báo PASS cho thứ chưa chạy; thiếu Docker/Node/Velxio thì báo BLOCKED.
 
 ### Khuyết điểm đã biết (không được che)
-Chưa gắn: STOP vật lý GPIO34, RTC/NTP, ngân sách ngày bền vững trong `main.cpp` (Issue #1, #2); lịch/hàng đợi chưa dùng bởi API HTTP (Issue #7); log sự kiện chỉ nằm RAM (Issue #8); chưa có dashboard (Issue #9, #10).
+STOP vật lý GPIO34 đã gắn trong firmware (chỉ bàn thử LED, fail-closed, chưa đo phần cứng). Chưa gắn: RTC/NTP, ngân sách ngày bền vững trong `main.cpp` (Issue #1, #2); lịch/hàng đợi chưa dùng bởi API HTTP (Issue #7); log sự kiện chỉ nằm RAM (Issue #8); chưa có dashboard (Issue #9, #10).
 
 ## Tài liệu
 | File | Nội dung |
