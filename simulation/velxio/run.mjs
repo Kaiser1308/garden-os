@@ -1,7 +1,7 @@
 // Velxio runner: replays simulation/scenarios/*.test.yaml against a self-hosted Velxio container (QEMU ESP32).
 // SIMULATION ONLY: not hardware. No account, token or Internet needed at run time (the container is local).
 // Usage: node simulation/velxio/run.mjs [scenario.test.yaml ...]   env: VELXIO_URL (default http://localhost:3080), STEP_TIMEOUT_MS
-// Needs Node >= 22 (global WebSocket) and a prior `pio run`. Scenario steps supported: wait-serial, write-serial, delay, expect-pin.
+// Needs Node >= 22 (global WebSocket) and a prior `pio run -e esp32dev_sim` (the sim-only env, see platformio.ini). Scenario steps supported: wait-serial, write-serial, delay, expect-pin.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const base = (process.env.VELXIO_URL || 'http://localhost:3080').replace(/^http/, 'ws');
 const stepTimeout = Number(process.env.STEP_TIMEOUT_MS || 60000);
-const build = process.env.GARDEN_BUILD_DIR || join(root, '.pio', 'build', 'esp32dev');
+const build = process.env.GARDEN_BUILD_DIR || join(root, '.pio', 'build', 'esp32dev_sim');
 
 function flashImage() { // 4 MB flash image; PlatformIO's firmware.factory.bin already contains bootloader, partitions, boot_app0 and app
   const img = Buffer.alloc(4 * 1024 * 1024, 0xff);
