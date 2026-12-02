@@ -1,13 +1,35 @@
 # Garden OS — Agent Handoff
 
-Bộ bàn giao dự án tưới cây tự động cho gia đình, ngày 2026-12-02. Source hiện tại: v0.1.0-alpha (M0–M1), chỉ thử LED trên ESP32-WROOM. Tài liệu V1 là thiết kế mục tiêu, không phải các chức năng đã code xong.
+Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2026-12-02. Source hiện tại: v0.1.0-alpha, đã có engine, config, queue/scheduler, budget, safety, storage, API service, HTTP parser, crypto, gateway và mô phỏng Velxio (M0–M6c, xem trạng thái bên dưới); chỉ thử LED trên ESP32-WROOM (chưa thử board thật). Tài liệu V1 là thiết kế mục tiêu, không phải các chức năng đã code xong.
 
 ## Bắt đầu
 1. Giải nén, mở thư mục này trong VS Code hoặc coding agent.
 2. Yêu cầu agent đọc `AGENTS.md` và toàn bộ `docs/` trước khi sửa code.
 3. Chạy `sh tests/run.sh` (cần shell và C++ compiler). Trên Windows có thể dùng WSL/Git Bash nếu có compiler.
 4. Nếu đã cài PlatformIO: `pio run`. Chỉ upload khi chủ dự án cho phép, sau khi xác minh board. Xem `docs/SPRINT_01.md` để đấu LED và chạy Serial.
-5. Tiếp tục M2: Device Registry + Zone Manager CRUD, giữ tương thích engine và tests hiện tại.
+5. Chọn issue chưa bị chặn tiếp theo theo `docs/ROADMAP.md` (mục "Issue map" và thứ tự phụ thuộc). M2/M3 đã xong, không làm lại.
+6. Trước khi mở PR, đi qua checklist PR trong `docs/ROADMAP.md`.
+
+## Trạng thái hiện tại (cập nhật 2026-12-02, commit 01d4fda)
+
+**Milestone hiện tại:** M6c xong ở mức host + build + mô phỏng (Wi-Fi/HTTP/auth đã có code nhưng chưa từng phục vụ request thật). Firmware vẫn **LED-only**, chưa thử board thật, chưa dùng van thật.
+
+**Việc tiếp theo:** chọn issue chưa bị chặn trong bảng thứ tự phụ thuộc ở `docs/ROADMAP.md` (mục "Issue map"). Không làm lại phần đã xong; không đọc các mục "Next sprint M2" cũ trong ROADMAP như việc hiện tại.
+
+### Ma trận kiểm thử (báo riêng từng dòng, PASS / FAIL / BLOCKED)
+| Loại | Lệnh | Kết quả mới nhất (2026-12-02) | Ghi chú |
+|---|---|---|---|
+| Host unit | `sh tests/run.sh` | **PASS 142 case / 11 suite** (11 engine, 26 config, 30 tasks, 14 budget, 11 safety, 11 storage, 7 persist, 12 api, 6 http, 8 crypto, 6 gateway); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
+| Build ESP32 | `pio run` (dựng `esp32dev` và `esp32dev_sim`) | **PASS** cả hai env; RAM 26.7%, Flash 76.2% (998208 / 1310720 B) | Flash còn ít chỗ |
+| Mô phỏng, binary PlatformIO `esp32dev_sim` (160 MHz) | `sh simulation/run.sh` | **PASS 11/11** | Không mô phỏng Wi-Fi/HTTP |
+| Mô phỏng, binary production `esp32dev` (240 MHz) | không có | **KHÔNG CHẠY** (khoảng trống đã biết, Issue #3) | Binary mô phỏng ≠ binary nạp board |
+| Bàn thử LED / phần cứng thật | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
+| Thủy lực | thủ công | **CHƯA THỰC HIỆN** | Issue #14 |
+
+Mô phỏng không bao giờ thay thế kiểm thử phần cứng. Không báo PASS cho thứ chưa chạy; thiếu Docker/Node/Velxio thì báo BLOCKED.
+
+### Khuyết điểm đã biết (không được che)
+Chưa gắn: STOP vật lý GPIO34, RTC/NTP, ngân sách ngày bền vững trong `main.cpp` (Issue #1, #2); lịch/hàng đợi chưa dùng bởi API HTTP (Issue #7); log sự kiện chỉ nằm RAM (Issue #8); chưa có dashboard (Issue #9, #10).
 
 ## Tài liệu
 | File | Nội dung |
@@ -23,12 +45,15 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, ngày 2026-12-
 | docs/TEST_PLAN.md | Kiểm thử và gate triển khai |
 | docs/ROADMAP.md | Trạng thái hiện tại và các milestone |
 | docs/SPRINT_01.md | README gốc, hướng dẫn firmware LED |
+| docs/SIMULATION.md | Velxio virtual lab, pin mapping, kịch bản |
+| docs/SECURITY.md | Quyết định mật mã, provisioning, Wi-Fi |
 | TEST_RESULTS.txt | Kết quả unit test của source hiện tại |
 
 ## Cảnh báo
-Chưa build firmware ESP32 trong môi trường bàn giao nếu không có PlatformIO; chưa thử board thật. Chưa được sử dụng với van thật. Chưa biết model DevKit, áp suất/lưu lượng, dung tích bồn và nhu cầu nước. Máy bơm giếng vẫn bật thủ công; quản lý bồn hoãn vì địa hình khó. Không thể đảm bảo dự trữ nước sinh hoạt khi tưới tự động chưa có cơ chế bảo vệ. Không dùng thời lượng ví dụ như khuyến cáo chăm cây.
+Firmware ESP32 build được bằng PlatformIO (`pio run`); chưa thử board thật. Chưa được sử dụng với van thật. Chưa biết model DevKit, áp suất/lưu lượng, dung tích bồn và nhu cầu nước. Máy bơm giếng vẫn bật thủ công; quản lý bồn hoãn vì địa hình khó. Không thể đảm bảo dự trữ nước sinh hoạt khi tưới tự động chưa có cơ chế bảo vệ. Không dùng thời lượng ví dụ như khuyến cáo chăm cây.
 
 ## Verification commands
 - Host: `sh tests/run.sh`
 - Firmware build: `pio run`
 - Virtual lab (Velxio via Docker, no token): `sh simulation/run.sh` — see docs/SIMULATION.md, wiring in docs/wiring/
+- Issues: https://github.com/Kaiser1308/garden-os/issues (kiểm tra bằng `gh issue list`)

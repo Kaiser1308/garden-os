@@ -1,6 +1,42 @@
 # Implementation roadmap
 
-Status 2026-12-02: M0-M3 host-tested; M4a/M4b safety + M5a/M5b storage host-tested; **M5c boot wiring DONE in firmware (supervisor, queue, scheduler, NVS config/schedule/lock stores, task watchdog) and verified in simulation (Velxio 8/8)**; M6a API service layer host-tested (no HTTP transport yet). Wokwi removed; simulation is now Velxio (self-hosted). No hardware trials; physical STOP input, RTC and daily budget are NOT attached in firmware (bench stubs).
+Status 2026-12-02 (commit 01d4fda): M0–M3 host-tested; M4a/M4b safety + M5a/M5b storage host-tested; M5c boot wiring in firmware (supervisor, queue, scheduler, NVS config/schedule/lock stores, task watchdog) verified in simulation; M6a API service, M6b-1 HTTP parser, M6b-2 crypto adapters, M6c gateway/provisioning/network task done at host + build + simulation level. Latest verified: host 142/11 suites PASS, `pio run` PASS (esp32dev, esp32dev_sim), simulation 11/11 PASS (esp32dev_sim binary, no Wi-Fi/HTTP). Not attached in firmware: physical STOP input, RTC/NTP and daily budget. No hardware or hydraulic trials. The per-milestone reports below are historical (written at the time; later notes supersede them).
+
+## Issue map và thứ tự phụ thuộc (cập nhật 2026-12-02)
+
+Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README, mục "Ma trận kiểm thử"). "Một phần" nghĩa là có code/host test nhưng tiêu chí chấp nhận của issue chưa đạt; issue vẫn mở.
+
+| Issue | Ưu tiên | Trạng thái | Bị chặn bởi |
+|---|---|---|---|
+| #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP chưa gắn (main.cpp dùng NoStopInput) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
+| #2 DS3231/NTP + ngân sách ngày bền | P0 | Chưa gắn: main.cpp dùng NullClock, không attach Budget | không |
+| #3 Binary PlatformIO / emulator | P0 | Một phần: env `esp32dev_sim` mô phỏng được 11/11; binary production 240 MHz chưa mô phỏng; chờ chủ sở hữu quyết định | không |
+| #4 Runner Velxio + cổng CI | P1 | Chưa làm: chưa ghim digest, chưa bind 127.0.0.1, chưa có UNKNOWN/BLOCKED chặt, chưa có CI | không (tốt nhất sau #3) |
+| #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); chưa benchmark trên board | không |
+| #6 HTTP + LAN | P1 | Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng | #5 (benchmark) cho nghiệm thu |
+| #7 Automation CRUD + system API | P1 | Chưa làm | #2 (clock), #6 |
+| #8 Event log bền + phục hồi mất điện | P1 | Chưa làm: log chỉ RAM | #1, #2 cho nghiệm thu thực địa |
+| #9 Operator dashboard | P1 | Chưa làm | #5, #6 (có thể làm UI với mock song song) |
+| #10 Admin dashboard | P2 | Chưa làm | #7, #9 |
+| #11 Velxio MCP | P2 | Chưa làm | #4 |
+| #12 Simulator lõi dùng chung | P2 | Chưa làm | ngữ nghĩa #1/#2 (harness host có thể song song) |
+| #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Chưa làm (chỉ có sơ đồ LED + relay ảo) | số đo/ảnh từ chủ sở hữu |
+| #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
+| #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
+
+**Thứ tự đề xuất:** #15 → #3 → #4 (đang làm theo yêu cầu chủ sở hữu) → #1/#2 (P0 firmware) → #5/#6 hoàn thiện → #7/#8 → #9/#10 → #11/#12; #13/#14 song song khi chủ sở hữu cung cấp số đo.
+
+## Quy ước báo cáo kết quả
+Mỗi báo cáo ghi riêng từng dòng: host unit, build ESP32 (từng env), mô phỏng (nói rõ env/binary), bàn thử LED, thủy lực. Mỗi dòng chỉ là **PASS** (đã chạy, có lệnh + bằng chứng), **FAIL** (đã chạy, lỗi), hoặc **BLOCKED** (không chạy được, nêu lý do). Không bao giờ báo PASS cho thứ chưa chạy; mô phỏng không thay phần cứng; binary mô phỏng khác binary nạp board phải ghi rõ.
+
+## Checklist PR
+- [ ] Đọc issue + phụ thuộc; không viết lại phần đã xong.
+- [ ] `sh tests/run.sh` pass; thêm test hồi quy cho thay đổi hành vi.
+- [ ] `pio run` (cả `esp32dev` và `esp32dev_sim`) nếu động tới firmware.
+- [ ] `sh simulation/run.sh` nếu đổi firmware/pin/serial/an toàn; cập nhật `simulation/scenarios/`, `diagram.json`, bảng pin, SVG.
+- [ ] Giữ LED guard, bất biến trong AGENTS.md; không có secret/token trong code, log, tài liệu.
+- [ ] Cập nhật README (ma trận kiểm thử), TEST_RESULTS.txt, mục issue map này và ROADMAP với kết quả thật.
+- [ ] Mô tả PR liệt kê PASS/FAIL/BLOCKED từng dòng và giới hạn còn lại.
 
 | Milestone | Status | Deliverables |
 |---|---|---|
@@ -15,7 +51,7 @@ Status 2026-12-02: M0-M3 host-tested; M4a/M4b safety + M5a/M5b storage host-test
 | M7 dashboard | Pending | operator/admin, full CRUD, logs, diagnostics |
 | M8 integration | Pending | LED/board, power, relay and supervised water trials, acceptance gates |
 
-## Next sprint M2 acceptance criteria
+## Historical: M2 sprint acceptance criteria (DONE, kept for reference)
 Keep existing engine tests. Add Device Registry with two known LED channels and no arbitrary GPIO; Zone Manager in RAM first with persistence interface. Implement create/read/list/update/delete, stable ID allocation abstraction, validation and unique bindings, enabled state. Integrate runtime lookup from zone ID to channel; do not let registry bypass driver. Test active disable/delete, rename, duplicate pin/binding, limits, invalid IDs. Ensure stop before critical mutation and no reuse of IDs; document persistence still pending. Do not implement web UI or actual valve operation in this sprint. Provide host tests, attempt firmware build if available, report exact results. Then proceed milestone by milestone, respecting release gates and owner permission for physical deployment.
 
 ## Later extensions

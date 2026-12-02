@@ -73,7 +73,7 @@ Xác nhận vị trí chân theo đúng bo của bạn (sơ đồ minh họa).
 Chỉ là sơ đồ mô phỏng/tham chiếu; **không lắp relay thật nếu chưa được chủ sở hữu duyệt.** Đối chiếu bảng pin ở trên và `diagram.json`; mỗi hàng bảng là một dây.
 
 ## Giới hạn đã biết / blocker
-- Trạng thái chạy mô phỏng (Velxio, 2026-12-02): 8/8 PASS (xem docs/ROADMAP.md). Wokwi đã bị loại bỏ (hết quota gói miễn phí; thay bằng công cụ tự host).
+- Trạng thái chạy mô phỏng (Velxio, 2026-12-02): 11/11 PASS trên binary PlatformIO `esp32dev_sim` (xem README, docs/ROADMAP.md). Wokwi đã bị loại bỏ (hết quota gói miễn phí; thay bằng công cụ tự host).
 - Mô phỏng chạy gần thời gian thực (kịch bản 03 mất ~63 s). Runner đọc mức chân từ sự kiện `gpio_change`; chân chưa từng đổi được coi là 0.
 - `reboot` là reset phần mềm, không thay thế kiểm thử mất điện/brown-out. Mô phỏng NVS là flash ảo, không chứng minh độ bền ghi hay mất điện giữa chừng.
 - Phát hiện nhờ mô phỏng: tràn stack của loop task khi tạo cấu hình lần đầu (nay `SET_LOOP_TASK_STACK_SIZE(16 KB)`, còn trống tối thiểu ~10.8 KB trong mô phỏng; lệnh `stack` in giá trị này, phải đo lại trên phần cứng).
