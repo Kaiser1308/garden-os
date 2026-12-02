@@ -13,7 +13,7 @@ namespace garden {
 
 constexpr uint32_t kLoopStallMs = 1000; // proposed: gap between polls while running that counts as a stall
 
-enum class FaultReason : uint8_t { None, BootCheck, LoopStall, StopAsserted, Manual, Storage };
+enum class FaultReason : uint8_t { None, BootCheck, LoopStall, StopAsserted, Manual, Storage, Watchdog };
 enum class SafetyMode : uint8_t { Locked, Ready, Fault };
 
 // Durable fault lock (M5: NVS). Empty = not locked. Corrupt/unreadable is treated as locked.
@@ -32,7 +32,8 @@ public:
 class HardwareWatchdog {
 public:
     virtual ~HardwareWatchdog() = default;
-    virtual void feed() = 0;
+    virtual bool armed() = 0; // true only when the hardware watchdog is really running and subscribed
+    virtual bool feed() = 0;  // false when the feed was not accepted (watchdog not protecting the loop)
 };
 
 class SafetySupervisor {

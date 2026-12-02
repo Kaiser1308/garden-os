@@ -11,7 +11,7 @@ struct LStore : LockStore { bool locked = false, has = false;
     LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; }
     bool save(bool l) override { locked = l; has = true; return true; } };
 struct Stop : StopInput { bool asserted() override { return false; } };
-struct Wdt : HardwareWatchdog { void feed() override {} };
+struct Wdt : HardwareWatchdog { bool armed() override { return true; } bool feed() override { return true; } };
 struct FakeHash : PasswordHasher { CryptoResult mode = CryptoResult::Ok; CryptoResult hash(const uint8_t salt[16], uint32_t, const char* pw, uint8_t out[32]) override { if (mode != CryptoResult::Ok) return mode; // TEST ONLY
     uint32_t h = 2166136261u; for (int i = 0; i < 16; ++i) h = (h ^ salt[i]) * 16777619u; for (const char* p = pw; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
     for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } return CryptoResult::Ok; } };

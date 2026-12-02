@@ -11,7 +11,7 @@ struct LStore : LockStore { bool locked = false, has = false;
     LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; }
     bool save(bool l) override { locked = l; has = true; return true; } };
 struct Stop : StopInput { bool down = false; bool asserted() override { return down; } };
-struct Wdt : HardwareWatchdog { void feed() override {} };
+struct Wdt : HardwareWatchdog { bool armed() override { return true; } bool feed() override { return true; } };
 // TEST-ONLY hash/rng: not secure, just deterministic.
 struct FakeHash : PasswordHasher { CryptoResult mode = CryptoResult::Ok; CryptoResult hash(const uint8_t salt[16], uint32_t, const char* pw, uint8_t out[32]) override { if (mode != CryptoResult::Ok) return mode;
     uint32_t h = 2166136261u; for (int i = 0; i < 16; ++i) h = (h ^ salt[i]) * 16777619u; for (const char* p = pw; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;

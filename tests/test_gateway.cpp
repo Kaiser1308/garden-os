@@ -14,7 +14,7 @@ struct Fake : Output { bool on[2] = {false, false}; void allOff() override { on[
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct LStore : LockStore { bool locked = false, has = false; LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; } bool save(bool l) override { locked = l; has = true; return true; } };
 struct Stop : StopInput { bool asserted() override { return false; } };
-struct Wdt : HardwareWatchdog { void feed() override {} };
+struct Wdt : HardwareWatchdog { bool armed() override { return true; } bool feed() override { return true; } };
 struct MemBlob : BlobStore { std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false;
     bool read(const char* k, uint8_t* b, size_t cap, size_t& len) override { auto it = m.find(k); if (it == m.end() || it->second.size() > cap) return false; memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return true; }
     bool write(const char* k, const uint8_t* b, size_t n) override { if (failWrite) return false; m[k].assign(b, b + n); return true; } };

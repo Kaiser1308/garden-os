@@ -14,7 +14,11 @@ struct LStore : LockStore {
     bool save(bool l) override { if (failSave) return false; locked = l; has = true; return true; }
 };
 struct Stop : StopInput { bool down = false; bool asserted() override { return down; } };
-struct Wdt : HardwareWatchdog { int feeds = 0; void feed() override { ++feeds; } };
+struct Wdt : HardwareWatchdog {
+    int feeds = 0; bool armedOk = true, feedOk = true;
+    bool armed() override { return armedOk; }
+    bool feed() override { ++feeds; return feedOk; }
+};
 struct BStore : BudgetStore {
     bool corrupt = false;
     LoadResult load(BudgetRecord&) override { return corrupt ? LoadResult::Corrupt : LoadResult::Empty; }
@@ -87,5 +91,20 @@ int main() {
           x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id); }
       x.stop.down = true; x.s.poll(5); assert(!x.f.on[0] && x.q.queuedCount() == 0);
       PASS("STOP priority independent of queue state"); }
+    { Env x; x.wdt.armedOk = false; x.s.begin(0);
+      assert(x.s.mode() == SafetyMode::Fault && x.s.faultReason() == FaultReason::Watchdog && x.e.state() == State::Locked && !x.f.on[0]);
+      assert(x.s.unlock(1) == Status::SafetyFault && x.e.state() == State::Locked);
+      PASS("watchdog not armed at boot => Fault, locked, outputs off"); }
+    { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 100, id) == Status::Ok);
+      x.s.poll(200); assert(x.f.on[0]);
+      x.wdt.feedOk = false; x.s.poll(300);
+      assert(!x.f.on[0] && x.s.mode() == SafetyMode::Fault && x.s.faultReason() == FaultReason::Watchdog && x.ls.locked);
+      assert(x.s.unlock(400) == Status::SafetyFault);
+      PASS("watchdog feed rejected => outputs off, durable lock"); }
+    { Env x; assert(x.s.unlock(1) == Status::Ok);
+      for (uint32_t t = 10; t < 50; t += 10) x.s.poll(t);
+      assert(x.s.mode() == SafetyMode::Ready && x.e.state() != State::Locked && !x.ls.locked);
+      PASS("watchdog armed and feeding => no fault"); }
     printf("%d passed\n", count);
 }

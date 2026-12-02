@@ -11,7 +11,7 @@ void SafetySupervisor::begin(uint32_t now) {
     if (budget_ && budget_->faulted()) { fault_ = true; reason_ = FaultReason::BootCheck; }
     if (stop_.asserted()) { stopLatched_ = true; }   // STOP held at boot: needs release + rearm
     last_ = now; haveLast_ = true;
-    wdt_.feed();
+    if (!wdt_.armed() || !wdt_.feed()) { fault_ = true; reason_ = FaultReason::Watchdog; } // no watchdog => no trust: stay locked
 }
 
 void SafetySupervisor::raiseFault(FaultReason why, uint32_t now) {
@@ -32,7 +32,8 @@ void SafetySupervisor::poll(uint32_t now) {
     }
     last_ = now; haveLast_ = true;
     wasRunning_ = engine_.state() == State::Running;
-    wdt_.feed(); // only reached when this loop pass ran; a hang stops the feed => hardware reset
+    if (!wdt_.feed() && !(fault_ && reason_ == FaultReason::Watchdog)) raiseFault(FaultReason::Watchdog, now); // feed rejected: loop is unprotected
+    // only reached when this loop pass ran; a hang stops the feed => hardware reset
 }
 
 Status SafetySupervisor::unlock(uint32_t now) {

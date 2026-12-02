@@ -45,13 +45,17 @@ class NoStopInput : public StopInput { public: bool asserted() override { return
 class NullClock : public WallClock { public: bool valid() const override { return false; } LocalTime now() const override { return LocalTime{0, 0, 0}; } };
 class TaskWatchdog : public HardwareWatchdog {
 public:
-    void feed() override {
-        if (esp_task_wdt_reset() != ESP_OK && !reported_) { // never silent: a feed that is not accepted means the loop watchdog is not armed
+    void setArmed(bool a) { armed_ = a; }
+    bool armed() override { return armed_; }
+    bool feed() override {
+        if (esp_task_wdt_reset() == ESP_OK) return true;
+        if (!reported_) { // never silent: a feed that is not accepted means the loop watchdog is not armed
             reported_ = true; Serial.printf("WDT_FEED_FAIL task=%s\n", pcTaskGetName(nullptr));
         }
+        return false; // supervisor fails closed
     }
 private:
-    bool reported_ = false;
+    bool reported_ = false, armed_ = false;
 };
 constexpr uint32_t kWatchdogSeconds = 5;
 NvsBlobStore nvs;
@@ -281,9 +285,14 @@ void setup() {
     Serial.begin(115200);
     say("GARDEN_OS_BOOT state=LOCKED outputs=OFF"); // simulation scenarios key on this line
     const esp_task_wdt_config_t wcfg = {kWatchdogSeconds * 1000u, 0, true}; // timeout_ms, idle_core_mask, panic -> reset -> boots LOCKED
-    if (esp_task_wdt_init(&wcfg) == ESP_ERR_INVALID_STATE) esp_task_wdt_reconfigure(&wcfg); // Arduino core may have armed it already
+    const esp_err_t initRc = esp_task_wdt_init(&wcfg);
+    esp_err_t reconfRc = ESP_OK;
+    if (initRc == ESP_ERR_INVALID_STATE) reconfRc = esp_task_wdt_reconfigure(&wcfg); // Arduino core may have armed it already
     const esp_err_t addRc = esp_task_wdt_add(nullptr);
-    { char m[64]; snprintf(m, sizeof m, "WDT add=%d subscribed=%d", static_cast<int>(addRc), esp_task_wdt_status(nullptr) == ESP_OK ? 1 : 0); say(m); }
+    const bool subscribed = esp_task_wdt_status(nullptr) == ESP_OK;
+    const bool wdtArmed = (initRc == ESP_OK || (initRc == ESP_ERR_INVALID_STATE && reconfRc == ESP_OK)) && addRc == ESP_OK && subscribed;
+    watchdog.setArmed(wdtArmed); // known before safety.begin(): an unarmed watchdog faults the supervisor (locked, outputs OFF)
+    { char m[96]; snprintf(m, sizeof m, "WDT init=%d reconf=%d add=%d subscribed=%d armed=%d", static_cast<int>(initRc), static_cast<int>(reconfRc), static_cast<int>(addRc), subscribed ? 1 : 0, wdtArmed ? 1 : 0); say(m); }
     bootStack();
     const bool cryptoOk = crypto.begin();
     say(cryptoOk ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // failure leaves crypto, auth and the network unavailable; irrigation is unaffected
