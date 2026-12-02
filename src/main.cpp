@@ -256,6 +256,7 @@ void command(const char* cmd) {
         }
         if (secs == 0) { say("INVALID_DURATION"); return; } // explicit 0 is invalid; the queue would treat 0 as "zone default"
         // Bench policy (no queue on the serial path): refuse while anything runs or waits, like the old engine did.
+        if (safety.stopActive()) { say("STOP_ACTIVE"); return; }
         if (engine.state() == State::Locked) { say("LOCKED"); return; }
         if (tasks.running() || tasks.queuedCount()) { say("BUSY"); return; }
         const ZoneConfig* z = zoneForChannel(cmd[0]=='a' ? 0 : 1);
@@ -319,9 +320,10 @@ void loop() {
     fwLock.lock();           // one lock shared with the network task and crypto worker; every holder is bounded
     safety.poll(millis());   // stall detection + watchdog feed
     tasks.tick(millis());    // ticks the engine, completes/expires/dispatches
-    sched.poll(millis());    // never fires without a valid clock
+    if (!safety.stopActive()) sched.poll(millis()); // never fires without a valid clock, nor while STOP is asserted/latched
     pollSerial();
     pollCrypto();
+    safety.enforceStop(millis()); // STOP pressed during serial/crypto handling is enforced before the final tick
     tasks.tick(millis());
     fwLock.unlock();
 }

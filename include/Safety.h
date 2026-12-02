@@ -47,6 +47,11 @@ public:
     void begin(uint32_t now);
     // Call every loop pass, before TaskManager::tick. Detects stalls, latches STOP, feeds the watchdog when healthy.
     void poll(uint32_t now);
+    // The STOP part of poll(): latch, flush, re-assert OFF, stuck-output fault. No watchdog feed, no stall check.
+    // Safe to call any number of times per loop pass (loop() calls it again right before the last tick).
+    void enforceStop(uint32_t now);
+    // Live read: latched OR the physical input is asserted right now (no poll needed). Command sources must refuse when true.
+    bool stopActive() { return stopLatched_ || stop_.asserted(); }
     // Explicit operator unlock. Refused while faulted, STOP asserted/latched, or boot checks failed.
     Status unlock(uint32_t now);
     // Releases the STOP latch once the physical input is released and output readback is inactive (else OutputActive). Never unlocks; never resumes tasks.

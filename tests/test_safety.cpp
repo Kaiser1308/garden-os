@@ -133,5 +133,33 @@ int main() {
       for (uint32_t t = 10; t < 50; t += 10) x.s.poll(t);
       assert(x.s.mode() == SafetyMode::Ready && x.e.state() != State::Locked && !x.ls.locked);
       PASS("watchdog armed and feeding => no fault"); }
+    { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
+      // kQueueCap (16) is unreachable: the queue allows one task per zone, a zone needs its own device (DeviceInUse),
+      // and channelGpio() maps only channels 0 and 1 (LED bench GPIO25/26), so at most 2 zones exist.
+      // Maximum reachable fill = 1 running + 1 queued.
+      char d2[kIdLen], z2[kIdLen];
+      assert(x.m.createDevice(DeviceInput{"V2", 1, true}, d2) == Status::Ok);
+      assert(x.m.createZone(ZoneInput{"B", "", "", d2, true, 10, 30, 100, 3}, z2) == Status::Ok);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 10, id) == Status::Ok);
+      assert(x.q.enqueue(z2, 10, TaskSource::Manual, 10, id) == Status::Ok);
+      assert(x.q.running() && x.q.queuedCount() == 1 && x.f.on[0]);
+      x.stop.down = true; x.s.poll(20);
+      assert(x.q.queuedCount() == 0 && !x.q.running() && !x.f.on[0] && !x.f.on[1] && x.e.state() == State::Locked);
+      x.stop.down = false;
+      assert(x.s.rearm(30) == Status::Ok && x.s.unlock(40) == Status::Ok);
+      for (uint32_t t = 50; t < 60000; t += 500) { x.s.poll(t); x.q.tick(t); assert(!x.f.on[0] && !x.f.on[1] && !x.q.running() && x.q.queuedCount() == 0); }
+      PASS("stop_with_full_queue_flushes_and_never_replays"); }
+    { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
+      assert(!x.s.stopActive());
+      x.stop.down = true; assert(x.s.stopActive()); // live read, no poll needed
+      x.stop.down = false; assert(!x.s.stopActive());
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 10, id) == Status::Ok && x.f.on[0]);
+      const int feeds = x.wdt.feeds;
+      x.stop.down = true; x.s.enforceStop(20);
+      assert(!x.f.on[0] && x.e.state() == State::Locked && x.s.stopLatched() && x.s.stopActive() && !x.q.running());
+      assert(x.wdt.feeds == feeds); // enforceStop never feeds the watchdog
+      x.stop.down = false; assert(x.s.stopActive()); // latched until rearm
+      assert(x.s.rearm(30) == Status::Ok && !x.s.stopActive());
+      PASS("enforceStop latches and flushes without feeding the watchdog; stopActive is live"); }
     printf("%d passed\n", count);
 }

@@ -21,7 +21,7 @@ void SafetySupervisor::raiseFault(FaultReason why, uint32_t now) {
     if (log_) log_->add(EventType::FaultRaised, "", 0, static_cast<uint8_t>(why), now);
 }
 
-void SafetySupervisor::poll(uint32_t now) {
+void SafetySupervisor::enforceStop(uint32_t now) {
     if (stop_.asserted()) {          // physical STOP: always wins, no auth, no queue dependency
         if (!stopLatched_ || engine_.state() != State::Locked) tasks_.emergencyStop(now);
         stopLatched_ = true;
@@ -30,6 +30,10 @@ void SafetySupervisor::poll(uint32_t now) {
         tasks_.emergencyStop(now);
         if (!engine_.outputsInactive() && !(fault_ && reason_ == FaultReason::StopAsserted)) raiseFault(FaultReason::StopAsserted, now);
     }
+}
+
+void SafetySupervisor::poll(uint32_t now) {
+    enforceStop(now);
     if (haveLast_ && wasRunning_ && now - last_ > kLoopStallMs) { // deadline may have been overshot
         ++stalls_;
         raiseFault(FaultReason::LoopStall, now);
@@ -42,7 +46,7 @@ void SafetySupervisor::poll(uint32_t now) {
 
 Status SafetySupervisor::unlock(uint32_t now) {
     if (fault_) return Status::SafetyFault;
-    if (stopLatched_ || stop_.asserted()) return Status::StopActive;
+    if (stopActive()) return Status::StopActive;
     engine_.unlock();
     if (log_) log_->add(EventType::Unlocked, "", 0, 0, now);
     return Status::Ok;

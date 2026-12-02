@@ -430,6 +430,7 @@ void ApiService::route(Ctx& c) {
                 const Task* t = tasks_.find(dedupe_[i].taskId); // same request, same answer; no new task, no new energize
                 if (t) { JsonOut w(o.body, sizeof o.body); begin(w); taskJson(w, *t); done(w, 202); return; }
             }
+            if (safety_.stopActive()) { fail(o, Status::StopActive); return; } // live STOP read: wins even before the next poll
             uint32_t taskId;
             const Status st = tasks_.enqueue(z->str, dur, TaskSource::Manual, c.now, taskId);
             if (st != Status::Ok) { fail(o, st); return; }

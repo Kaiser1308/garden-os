@@ -182,5 +182,20 @@ int main() {
       Env y; assert(y.api.bootId() != 0); assert(y.call("GET", "/api/v1/system/status", nullptr, y.adminTok) == 200 && y.has("boot_id"));
       assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\",\"password\":\"correct-horse\"}") == 503); // no entropy: no session
       PASS("boot id exposed; missing entropy denies sessions"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d); x.unlock();
+      const std::string body = "{\"zone_id\":\"" + z + "\",\"duration_sec\":10}";
+      x.stop.down = true; // asserted, supervisor poll has NOT run yet
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 409 && x.has("STOP_ACTIVE") && !x.f.on[0] && x.f.energize_ == 0 && !x.q.running());
+      PASS("enqueue_refused_while_stop_asserted_before_poll"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d), d2 = x.mkDevice(1), z2 = x.mkZone(d2, "Khu B"); x.unlock();
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.f.on[0]);
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z2 + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202); // queued
+      const int e0 = x.f.energize_;
+      x.stop.down = true; // pressed between two supervisor polls
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z2 + "\",\"duration_sec\":10}").c_str(), x.opTok) == 409 && x.has("STOP_ACTIVE"));
+      assert(x.call("POST", "/api/v1/system/stop", nullptr, x.opTok) == 200); // stop endpoints are never gated
+      x.sup.enforceStop(x.now); x.q.tick(x.now + 20000);
+      assert(!x.f.on[0] && !x.f.on[1] && x.f.energize_ == e0 && x.q.queuedCount() == 0 && !x.q.running());
+      PASS("stop_asserted_between_polls_cannot_energize"); }
     printf("%d passed\n", count);
 }
