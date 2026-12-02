@@ -206,7 +206,12 @@ void command(const char* cmd) {
         say(s == Status::Ok ? "OK rearmed (still LOCKED)" : s == Status::StopActive ? "STOP_ACTIVE" : s == Status::OutputActive ? "OUTPUT_ACTIVE" : "REJECTED");
         return;
     }
-    if (!strcmp(cmd,"clearfault")) { say(safety.clearFault(millis()) == Status::Ok ? "OK fault cleared (still LOCKED)" : "REJECTED"); return; }
+    if (!strcmp(cmd,"clearfault")) {
+        const Status s = safety.clearFault(millis());
+        say(s == Status::Ok ? "OK fault cleared (still LOCKED)" : s == Status::StopActive ? "STOP_ACTIVE" : s == Status::OutputActive ? "OUTPUT_ACTIVE"
+            : s == Status::SafetyFault ? "SAFETY_FAULT" : s == Status::StorageError ? "STORAGE_ERROR" : "REJECTED");
+        return;
+    }
     if (!strcmp(cmd,"fault")) { safety.raiseFault(FaultReason::Manual, millis()); say("OK fault raised"); return; } // bench: exercises the durable lock
     if (!strcmp(cmd,"stack")) { char m[40]; snprintf(m, sizeof m, "STACK_FREE_MIN %u", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr))); say(m); return; }
     if (!strcmp(cmd,"zones")) {
