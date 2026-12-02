@@ -11,7 +11,7 @@ Existing tap connected to available household water supply -> manual isolation v
 
 **Watchdog.** If the hardware task watchdog is not armed, or a feed is rejected, the supervisor goes to Fault(Watchdog), outputs OFF and locked; clearFault is refused while the watchdog is unarmed. Timeout stays 5 s with panic reset; the chip boots LOCKED.
 
-**Rearm (3 steps, nothing automatic).** (1) Mechanically release the latching STOP. (2) Serial `rearm`: refused with STOP_ACTIVE while STOP is still asserted and with OUTPUT_ACTIVE while the output pad readback is active; success only clears the latch and the system stays LOCKED. (3) Explicit `unlock`. clearFault applies the same OUTPUT_ACTIVE refusal. The readback is the GPIO pad level (LED-only bench); it is NOT valve position or flow.
+**Rearm (3 steps, nothing automatic).** (1) Mechanically release the latching STOP. (2) Serial `rearm`: refused with STOP_ACTIVE while STOP is still asserted and with OUTPUT_ACTIVE while the output pad readback is active; success only clears the latch and the system stays LOCKED. (3) Explicit `unlock`. clearFault applies the same OUTPUT_ACTIVE refusal. clearFault (serial `clearfault`) also clears the STOP latch, under the same conditions as rearm (STOP released, output readback inactive) plus the hardware watchdog armed; like rearm it never unlocks. The readback is the GPIO pad level (LED-only bench); it is NOT valve position or flow.
 
 **Open items, honestly stated**
 - Stuck-healthy input (contact welded closed, pin shorted to 3V3) cannot be detected in software; needs a second contact or a test pulse. Not built.
