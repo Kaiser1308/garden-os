@@ -65,6 +65,25 @@
       }
     },
     {
+      "type": "wokwi-slide-switch",
+      "id": "sw_stop",
+      "top": -130,
+      "left": -120,
+      "attrs": {
+        "value": "0"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_stop",
+      "top": -60,
+      "left": -120,
+      "rotate": 90,
+      "attrs": {
+        "value": "10000"
+      }
+    },
+    {
       "type": "wokwi-logic-analyzer",
       "id": "la",
       "top": 130,
@@ -171,6 +190,30 @@
     ],
     [
       "la:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "esp:3V3",
+      "sw_stop:1",
+      "red",
+      []
+    ],
+    [
+      "sw_stop:2",
+      "esp:34",
+      "yellow",
+      []
+    ],
+    [
+      "esp:34",
+      "r_stop:1",
+      "yellow",
+      []
+    ],
+    [
+      "r_stop:2",
       "esp:GND.1",
       "black",
       []

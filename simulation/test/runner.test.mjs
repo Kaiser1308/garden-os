@@ -29,7 +29,7 @@ const run = (steps, script, opts = {}) => runScenario({ name: 't', steps, connec
 test('every shipped scenario file parses', () => {
   const dir = join(here, '..', 'scenarios');
   const files = readdirSync(dir).filter((f) => f.endsWith('.test.yaml'));
-  assert.ok(files.length >= 11);
+  assert.ok(files.length >= 13);
   for (const f of files) assert.ok(parseScenario(readFileSync(join(dir, f), 'utf8')).length > 0, f);
 });
 
@@ -137,3 +137,49 @@ test('overall(): FAIL beats BLOCKED beats PASS; only PASS exits 0', () => {
 });
 
 test('PinMonitor starts UNKNOWN', () => { assert.equal(new PinMonitor().state(25), 'UNKNOWN'); });
+
+// Physical STOP contact (GPIO34): the emulator input pad is driven through esp32_gpio_in; healthy = HIGH.
+const gpioIn = (link) => link.sent.filter((m) => m.type === 'esp32_gpio_in').map((m) => [m.data.pin, m.data.state]);
+const setPin = (n, v) => ({ op: 'set-pin', arg: { 'part-id': 'esp', name: String(n), value: String(v) } });
+
+test('STOP contact defaults to closed (GPIO34 HIGH) before any step runs, so old scenarios do not fail closed', async () => {
+  let link;
+  const r = await run([{ op: 'wait-serial', arg: 'BOOT' }], ({ msg, h, link: l }) => { link = l; if (msg.type === 'start_esp32') serial(h, 'BOOT'); });
+  assert.equal(r.status, 'PASS', r.reason);
+  assert.deepEqual(gpioIn(link), [[34, 1]]);
+  assert.equal(link.sent[0].type, 'start_esp32');
+});
+
+test('leading set-pin 34=0 starts the scenario with the contact OPEN (no HIGH is ever driven)', async () => {
+  let link;
+  const r = await run([setPin(34, 0), { op: 'wait-serial', arg: 'BOOT' }], ({ msg, h, link: l }) => { link = l; if (msg.type === 'start_esp32') serial(h, 'BOOT'); });
+  assert.equal(r.status, 'PASS', r.reason);
+  assert.deepEqual(gpioIn(link), [[34, 0]]);
+});
+
+test('set-pin in the middle of a scenario drives the pad at that moment', async () => {
+  let link;
+  const r = await run([{ op: 'wait-serial', arg: 'BOOT' }, setPin(34, 0), setPin(34, 1)], ({ msg, h, link: l }) => { link = l; if (msg.type === 'start_esp32') serial(h, 'BOOT'); });
+  assert.equal(r.status, 'PASS', r.reason);
+  assert.deepEqual(gpioIn(link), [[34, 1], [34, 0], [34, 1]]);
+});
+
+test('set-pin rejects a non-0/1 value', async () => {
+  const r = await run([setPin(34, 2)], () => {});
+  assert.equal(r.status, 'FAIL');
+  assert.match(r.reason, /set-pin/);
+});
+
+test('parseScenario reads set-pin steps', () => {
+  const s = parseScenario("steps:\n  - set-pin:\n      part-id: esp\n      name: '34'\n      value: 0\n");
+  assert.deepEqual(s, [{ op: 'set-pin', arg: { 'part-id': 'esp', name: '34', value: '0' } }]);
+});
+
+test('physical STOP scenarios 12 and 13 exist and use the contact', () => {
+  const dir = join(here, '..', 'scenarios');
+  const s12 = parseScenario(readFileSync(join(dir, '12_physical_stop.test.yaml'), 'utf8'));
+  const s13 = parseScenario(readFileSync(join(dir, '13_stop_held_at_boot.test.yaml'), 'utf8'));
+  assert.ok(s12.some((s) => s.op === 'set-pin' && s.arg.value === '0') && s12.some((s) => s.op === 'set-pin' && s.arg.value === '1'));
+  assert.equal(s13[0].op, 'set-pin');
+  assert.equal(s13[0].arg.value, '0');
+});

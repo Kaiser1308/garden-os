@@ -1,0 +1,61 @@
+name: '12 Physical STOP (GPIO34 contact opens): outputs OFF, no auto-resume, rearm then unlock'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 30\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  # contact opens (broken wire / pressed STOP): GPIO34 goes LOW
+  - set-pin:
+      part-id: esp
+      name: '34'
+      value: 0
+  - delay: 500ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "unlock\n"
+  - wait-serial: 'STOP_ACTIVE'
+  # contact closes again: STOP must not auto-resume
+  - set-pin:
+      part-id: esp
+      name: '34'
+      value: 1
+  - delay: 500ms
+  - write-serial: "unlock\n"
+  - wait-serial: 'STOP_ACTIVE'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
+  - write-serial: "status\n"
+  - wait-serial: 'LOCKED'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - delay: 500ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0

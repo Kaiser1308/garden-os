@@ -58,3 +58,11 @@ test('every wire endpoint refers to a mapped component', () => {
 test('a diagram without an ESP32 board is rejected, not guessed', () => {
   assert.throws(() => mapDiagram({ parts: [{ id: 'x', type: 'wokwi-led' }], connections: [] }), /no ESP32 board/);
 });
+
+test('physical STOP: NC contact (slide switch, default closed) 3V3 -> GPIO34 with a 10k pull-down to GND', () => {
+  assert.ok(reaches('esp:3V3', 'sw_stop:1') && reaches('sw_stop:2', 'esp:34'), 'contact path 3V3 -> switch -> GPIO34');
+  assert.ok(reaches('esp:34', 'r_stop:1') && reaches('r_stop:2', 'esp:GND.1'), 'pull-down GPIO34 -> 10k -> GND');
+  assert.equal(c.components.find((p) => p.id === 'r_stop').attrs.value, '10000');
+  assert.equal(c.components.find((p) => p.id === 'sw_stop').type, 'wokwi-slide-switch');
+  assert.ok(!reaches('esp:34', 'esp:25') && !reaches('esp:34', 'esp:26'));
+});

@@ -1,0 +1,40 @@
+name: '13 STOP held at boot (contact open / wire broken): fail-closed, unlock refused until released and rearmed'
+version: 1
+author: 'Garden OS'
+steps:
+  - set-pin:
+      part-id: esp
+      name: '34'
+      value: 0
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - delay: 300ms
+  - write-serial: "unlock\n"
+  - wait-serial: 'STOP_ACTIVE'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "status\n"
+  - wait-serial: 'stop=1'
+  # releasing the contact proves the runner really drives GPIO34, then rearm + unlock work
+  - set-pin:
+      part-id: esp
+      name: '34'
+      value: 1
+  - delay: 500ms
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0

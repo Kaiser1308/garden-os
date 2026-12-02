@@ -18,7 +18,7 @@
 ## Tệp
 - `simulation/run.sh`: `pio run` → khởi động container nếu cần → `simulation/velxio/compile.mjs` → `simulation/velxio/run.mjs`. Thiếu Docker/Node hoặc container không lên thì báo **BLOCKED** (exit 2), không bao giờ báo PASS giả.
 - `simulation/velxio/compile.mjs`: biên dịch **cùng mã nguồn** bằng toolchain của Velxio (arduino-esp32 3.3.x, IDF 5.5) qua `/api/compile/`; trải phẳng `src/*.cpp` + `include/*.h`, `src/main.cpp` thành `.ino`, `-DGARDEN_LED_PROTOTYPE=1` thành `#define` (guard `#error` giữ nguyên).
-- `simulation/velxio/run.mjs`: chạy lại `simulation/scenarios/*.test.yaml` (các bước `wait-serial`, `write-serial`, `delay`, `expect-pin`), ghi log serial vào `simulation/out/*.velxio.serial.log`.
+- `simulation/velxio/run.mjs`: chạy lại `simulation/scenarios/*.test.yaml` (các bước `wait-serial`, `write-serial`, `delay`, `expect-pin`, `set-pin`), ghi log serial vào `simulation/out/*.velxio.serial.log`.
 - `diagram.json` (định dạng sơ đồ cũ) chỉ còn là **tài liệu đi dây tham chiếu**, runner không dùng; bảng pin bên dưới và `docs/wiring/*.svg` là nguồn chính.
 
 ### Mô phỏng chính binary PlatformIO (env `esp32dev`, 160 MHz; quyết định Issue #3, 2026-12-02)
@@ -26,6 +26,13 @@ Lệnh: `pio run -e esp32dev && node simulation/velxio/run.mjs` hoặc `sh simul
 
 **Kết quả (2026-12-02, commit 32bdda9 + thay đổi chưa commit lúc chạy, ảnh Velxio image ID `b224e202…`):** `pio run -e esp32dev` SUCCESS; mô phỏng **11/11 SIM PASS** trên chính artifact này. SHA-256: `firmware.bin` 70eb443fd4eb0651e4528ce8ed51aee270604d22869800c7bcf164bc4a0288f1; `firmware.factory.bin` 260663d1995b7b1d021933185b06480e54f99a572355caca5b5d5db9c94205de; `firmware.elf` d5caf637b65970aa26739d437a89da553026ffc28cebd453df36e38b356d54d7; ảnh flash 4 MB gửi vào emulator 75ddf174108aa4b4025c1f78059c1e973473a009547adf80eb59615d20b58d07. Toolchain: PlatformIO Core 6.2.0, pioarduino 55.03.39 (Arduino-ESP32 3.3.9, IDF 5.5.4). Chạy trực tiếp `node simulation/velxio/run.mjs` vì container sẵn có publish `0.0.0.0` nên `run.sh` từ chối (BLOCKED).
 **Chẩn đoán watchdog:** không có lỗi feed; log boot vẫn có `task_wdt: esp_task_wdt_init: TWDT already initialized` và `esp_task_wdt_reset: task not found` (từ ngoài mã dự án, **chưa giải thích**, xác nhận trên board thật), `WDT add=0 subscribed=1`. Watchdog không bị nới.
+
+### STOP vật lý GPIO34 trong mô phỏng (Issue #1, 2026-12-02)
+**Đây là kết quả MÔ PHỎNG, không phải đo phần cứng.** Runner (WebSocket `esp32_gpio_in`) lái chân GPIO34 của ESP32 ảo: mặc định HIGH (contact NC đóng tới 3V3, lành), bước `set-pin` (name 34, value 0|1) mở/đóng contact giữa kịch bản; `set-pin` đứng đầu kịch bản đặt trạng thái lúc boot (kịch bản 13 bắt đầu với contact MỞ). Trong `diagram.json` contact là công tắc trượt `sw_stop` (3V3 → GPIO34, mặc định đóng) + điện trở kéo xuống 10 kΩ `r_stop` (GPIO34 → GND); `diagram.json` vẫn chỉ là tài liệu tham chiếu, runner không đọc nó. Chân LOW/để hở = STOP (fail-closed). Khoảng trống: chưa mô phỏng được tiếp xúc nhảy/nhiễu, chân thả nổi thật sự (runner luôn lái mức 0 hoặc 1), hay đứt dây thật.
+- `12_physical_stop`: unlock, `a 30` (GPIO25 = 1), mở contact → GPIO25/26 = 0, `unlock` = `STOP_ACTIVE`, đóng lại → `unlock` vẫn `STOP_ACTIVE` (không tự chạy lại), `rearm` → `OK rearmed`, `unlock` OK, chân vẫn 0.
+- `13_stop_held_at_boot`: boot với contact mở → `unlock` = `STOP_ACTIVE`, `status` có `stop=1 latched=1`, chân 25/26 = 0; thả contact → `rearm` → `unlock` OK.
+**Kết quả (2026-12-02, commit ac8fcd1 + thay đổi chưa commit lúc chạy, container riêng `velxio-issue1` cổng 3081, ảnh ghim digest `b224e202…`):** `pio run -e esp32dev` SUCCESS; **13/13 SIM PASS** (11 kịch bản cũ không đổi). SHA-256 ảnh flash 4 MB gửi vào emulator (artifact `esp32dev`): `81e75495daa0183337f3a12be433295af6f036ad77df09f164c596e61f3f8ebd`; `firmware.factory.bin` 72218b7609ba3102f264be10c2f3561ba51ed2ea69d59306db0826984bbc1d36; `firmware.bin` 11050fa451b1f097657650aac257179b7112f1b5ee703ea4a50ca69cf550b22d; `firmware.elf` 20861ab7051f80fe94e6a691fc6b594983f2f24f70d6af55c12b32b56628783a. Dòng chẩn đoán WDT trong log boot: `WDT init=259 reconf=0 add=0 subscribed=1 armed=1` (kèm `task_wdt: esp_task_wdt_init: TWDT already initialized` và `esp_task_wdt_reset: task not found` như đã ghi ở trên). Watchdog không bị nới (5 s, panic).
+**Lưu ý thời gian:** kịch bản 10 chờ `CRYPTO_BENCH iterations=20000`, mất ~67–69 s trên emulator (máy chủ đang tải) nên vượt giới hạn mặc định 60 s/bước (lần chạy đầu: FAIL do timeout, firmware không lỗi; log đầy đủ khi chờ lâu hơn cho `result=OK`). Lần chạy 13/13 dùng `STEP_TIMEOUT_MS=180000` (biến môi trường có sẵn, không sửa kịch bản). Cần nâng mặc định nếu lặp lại.
 
 **Nguyên nhân panic ở 240 MHz** ("Guru Meditation Error ... Cache error / Cache disabled but cached memory region accessed", EXCCAUSE 0x7, cả hai lõi): thư viện Arduino dựng sẵn khởi động CPU ở 160 MHz, rồi `app_main()` của core Arduino gọi `setCpuFrequencyMhz(F_CPU / 1000000)` với `F_CPU` = 240 MHz của board `esp32dev`. Việc đổi xung nhịp lúc chạy là tác nhân gây lỗi (A/B: cùng mã nguồn, chỉ thêm `board_build.f_cpu = 160000000L` thì FAIL → PASS; không phải do phiên bản IDF). Cơ chế bên trong QEMU `esp32-picsimlab` vẫn là giả thuyết.
 
@@ -103,6 +110,7 @@ node --test simulation/test/mcp-circuit.test.mjs   # ánh xạ diagram.json, kh�
 | Lệnh Van A | GPIO25 | Relay 1 chân IN | xanh lá |
 | Lệnh Van B | GPIO26 | Relay 2 chân IN | xanh dương |
 | Nguồn relay (mô phỏng) | 5V (VIN) | Relay 1 VCC, Relay 2 VCC | đỏ |
+| STOP vật lý (mô phỏng) | GPIO34 (chỉ vào, không pull nội) | công tắc `sw_stop` từ 3V3 (contact NC, mặc định đóng = HIGH) + điện trở 10 kΩ `r_stop` xuống GND | vàng |
 | Mass chung | GND | Relay 1 GND, Relay 2 GND, âm (K) của 2 LED | đen |
 | Nguồn nhánh van (mô phỏng) | 5V | Relay 1 COM, Relay 2 COM | đỏ |
 | Tải van A | Relay 1 NO | điện trở 330 Ω (r1) → LED Van A chân A | cam |
@@ -124,6 +132,8 @@ Nguồn sự thật cho GPIO là `channelGpio()` trong `src/Config.cpp` và `pin
 | 10_crypto_does_not_block_stop | PBKDF2 benchmark runs off the loop: STOP answers and closes the valve while it computes |
 | 11_provisioning_serial | USB-serial provisioning (Wi-Fi staging, admin account via worker PBKDF2) persists across reboot, is refused while unlocked, rejects bad input; the network task starts (state=connecting). Wi-Fi/HTTP themselves are not simulated |
 | 08_fault_lock_persists | `fault` ghi khóa lỗi bền; sau `reboot` `unlock` bị từ chối (SAFETY_FAULT) cho tới khi `clearfault` rồi `unlock` |
+| 12_physical_stop | mở contact GPIO34 khi đang tưới: chân 25/26 = 0, `unlock` = STOP_ACTIVE, đóng lại vẫn STOP_ACTIVE, `rearm` rồi `unlock` OK, không tự chạy lại |
+| 13_stop_held_at_boot | boot với GPIO34 LOW (contact mở/đứt dây): fail-closed, `unlock` = STOP_ACTIVE, `stop=1 latched=1`, chân 25/26 = 0 |
 
 Độ trễ dừng: runner ghi từ lúc gửi `stop`/`!` tới lúc GPIO xuống LOW (thời gian của đồng hồ emulator + WebSocket, ~7–9 ms trong lần chạy 2026-12-02) vào `report.json`; giới hạn kiểm tra 1500 ms (`MAX_STOP_LATENCY_MS`). Đây là số mô phỏng, KHÔNG phải độ trễ lệnh→GPIO→relay thật (cần bàn thử, Issue #1/#14).
 
@@ -142,7 +152,7 @@ Xác nhận vị trí chân theo đúng bo của bạn (sơ đồ minh họa).
 Chỉ là sơ đồ mô phỏng/tham chiếu; **không lắp relay thật nếu chưa được chủ sở hữu duyệt.** Đối chiếu bảng pin ở trên và `diagram.json`; mỗi hàng bảng là một dây.
 
 ## Giới hạn đã biết / blocker
-- Trạng thái chạy mô phỏng (Velxio, 2026-12-02): 11/11 PASS trên binary PlatformIO `esp32dev` (160 MHz, cùng artifact với board) (xem README, docs/ROADMAP.md). Wokwi đã bị loại bỏ (hết quota gói miễn phí; thay bằng công cụ tự host).
+- Trạng thái chạy mô phỏng (Velxio, 2026-12-02): 13/13 PASS (gồm STOP vật lý 12, 13; mô phỏng, không phải đo phần cứng) trên binary PlatformIO `esp32dev` (160 MHz, cùng artifact với board) (xem README, docs/ROADMAP.md). Wokwi đã bị loại bỏ (hết quota gói miễn phí; thay bằng công cụ tự host).
 - Mô phỏng chạy gần thời gian thực (kịch bản 03 mất ~63 s). Runner theo dõi mọi sự kiện `gpio_change` kèm dấu thời gian; chân chưa từng được quan sát là **UNKNOWN** (không còn coi là 0): `expect-pin` trên chân UNKNOWN báo FAIL sau tối đa 1,5 s chờ.
 - `reboot` là reset phần mềm, không thay thế kiểm thử mất điện/brown-out. Mô phỏng NVS là flash ảo, không chứng minh độ bền ghi hay mất điện giữa chừng.
 - Phát hiện nhờ mô phỏng: tràn stack của loop task khi tạo cấu hình lần đầu (nay `SET_LOOP_TASK_STACK_SIZE(16 KB)`, còn trống tối thiểu ~10.8 KB trong mô phỏng; lệnh `stack` in giá trị này, phải đo lại trên phần cứng).

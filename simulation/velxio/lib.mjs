@@ -4,6 +4,7 @@
 
 export const GUARDED_PINS = [25, 26];          // valve command GPIOs (channelGpio() in src/Config.cpp)
 export const EXCLUSIVE_GROUPS = [[25, 26]];     // at most one HIGH at any instant (one active zone)
+export const STOP_PIN = 34;                     // physical STOP input (healthy = HIGH: NC contact to 3V3 + external 10k pull-down). Driven by the runner, never by firmware.
 
 export function unquote(v) {
   v = v.trim();
@@ -95,6 +96,10 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
   let link;
   try { link = await connect(handlers); } catch (e) { return done('BLOCKED', 'cannot reach the emulator: ' + e.message); }
   link.send({ type: 'start_esp32', data: { board: 'esp32', firmware_b64: firmwareB64 } });
+  // The STOP contact is part of the circuit, closed (GPIO34 HIGH = healthy) unless the scenario opens it with leading set-pin steps.
+  const initialPins = new Map([[STOP_PIN, 1]]);
+  for (const s of steps) { if (s.op !== 'set-pin') break; initialPins.set(Number(s.arg.name), Number(s.arg.value)); }
+  for (const [pin, state] of initialPins) if (state === 0 || state === 1) link.send({ type: 'esp32_gpio_in', data: { pin, state } });
   const check = () => {
     if (failure) throw new Error(failure);
     if (mon.violations.length) throw new Error('invariant violated: ' + mon.violations[0].kind + ' (' + mon.violations[0].detail + ' at ' + mon.violations[0].t + ' ms)');
@@ -113,6 +118,10 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
       } else if (s.op === 'delay') {
         const end = now() + parseDuration(s.arg);
         while (now() < end) { check(); await sleep(Math.min(20, Math.max(1, end - now()))); }
+      } else if (s.op === 'set-pin') {
+        const pin = Number(s.arg.name), state = Number(s.arg.value);
+        if (!Number.isInteger(pin) || (state !== 0 && state !== 1)) throw new Error('step ' + (i + 1) + ': set-pin needs a pin number and value 0 or 1');
+        if (!(i < steps.findIndex((x) => x.op !== 'set-pin') || steps.every((x) => x.op === 'set-pin'))) link.send({ type: 'esp32_gpio_in', data: { pin, state } });
       } else if (s.op === 'expect-pin') {
         const pin = Number(s.arg.name), want = Number(s.arg.value);
         await sleep(o.settleMs);

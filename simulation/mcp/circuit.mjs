@@ -10,7 +10,7 @@ const BOARD_SOURCE_TYPES = new Set(['board-esp32-devkit-c-v4', 'wokwi-esp32-devk
 // Velxio catalog (components-metadata.json): 'relay' is a bare 5-pin SPDT (COIL+, COIL-, COM, NO, NC), not a 4/6-pin module.
 export const RELAY_TYPE = 'wokwi-relay';
 export const RELAY_ATTRS = { coil_voltage: 3.3, coil_resistance: 1000 }; // 3.3 V coil so a 3.3 V GPIO pulls it in (catalog default 5 V coil: 75 % = 3.75 V never would)
-const PASS_TYPES = new Set(['wokwi-resistor', 'wokwi-led', 'wokwi-pushbutton', 'wokwi-ds1307', 'wokwi-ds3231']);
+const PASS_TYPES = new Set(['wokwi-resistor', 'wokwi-led', 'wokwi-pushbutton', 'wokwi-slide-switch', 'wokwi-ds1307', 'wokwi-ds3231']);
 const DROP_TYPES = { 'wokwi-logic-analyzer': 'not in the Velxio catalog; the runner observes gpio_change events directly' };
 // relay-module pin -> bare relay pin. null = no counterpart (the module's own driver supply), the wire is dropped and reported.
 const RELAY_PIN = { IN: 'COIL+', GND: 'COIL-', COM: 'COM', NO: 'NO', NC: 'NC', VCC: null };
