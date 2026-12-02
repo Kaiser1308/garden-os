@@ -24,9 +24,10 @@ void SafetySupervisor::raiseFault(FaultReason why, uint32_t now) {
 
 void SafetySupervisor::enforceStop(uint32_t now) {
     if (stop_.asserted()) {          // physical STOP: always wins, no auth, no queue dependency
-        if (!stopLatched_ || engine_.state() != State::Locked) tasks_.emergencyStop(now);
+        if (!stopLatched_) tasks_.emergencyStop(now);
         stopLatched_ = true;
     }
+    if (stopLatched_ && engine_.state() != State::Locked) tasks_.emergencyStop(now); // latched (also via stopActive()) => locked
     if (stopLatched_ && !engine_.outputsInactive()) { // re-assert OFF every pass while latched; still active => fault
         tasks_.emergencyStop(now);
         if (!engine_.outputsInactive()) raiseFault(FaultReason::StopAsserted, now);

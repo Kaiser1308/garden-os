@@ -53,7 +53,9 @@ public:
     // Safe to call any number of times per loop pass (loop() calls it again right before the last tick).
     void enforceStop(uint32_t now);
     // Live read: latched OR the physical input is asserted right now (no poll needed). Command sources must refuse when true.
-    bool stopActive() { return stopLatched_ || stop_.asserted(); }
+    // A STOP seen here is latched (release -> rearm), because reading the debounced input can complete its release window
+    // before the loop's next enforceStop() sees it; that enforceStop() then locks and flushes on the latch alone.
+    bool stopActive() { if (stop_.asserted()) stopLatched_ = true; return stopLatched_; }
     // Explicit operator unlock. Refused while faulted, STOP asserted/latched, or boot checks failed.
     Status unlock(uint32_t now);
     // Releases the STOP latch once the physical input is released and output readback is inactive (else OutputActive). Never unlocks; never resumes tasks.

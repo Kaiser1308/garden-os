@@ -152,7 +152,8 @@ int main() {
     { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
       assert(!x.s.stopActive());
       x.stop.down = true; assert(x.s.stopActive()); // live read, no poll needed
-      x.stop.down = false; assert(!x.s.stopActive());
+      x.stop.down = false; assert(x.s.stopActive() && x.s.stopLatched()); // a STOP seen by stopActive() is latched (M1)
+      assert(x.s.rearm(5) == Status::Ok && !x.s.stopActive());
       assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 10, id) == Status::Ok && x.f.on[0]);
       const int feeds = x.wdt.feeds;
       x.stop.down = true; x.s.enforceStop(20);
@@ -160,7 +161,7 @@ int main() {
       assert(x.wdt.feeds == feeds); // enforceStop never feeds the watchdog
       x.stop.down = false; assert(x.s.stopActive()); // latched until rearm
       assert(x.s.rearm(30) == Status::Ok && !x.s.stopActive());
-      PASS("enforceStop latches and flushes without feeding the watchdog; stopActive is live"); }
+      PASS("enforceStop latches and flushes without feeding the watchdog; stopActive reads live and latches"); }
     { Env x; assert(x.s.unlock(1) == Status::Ok);
       EventLog ev; x.s.setLog(&ev); const int saves0 = x.ls.saves;
       x.stop.down = true; x.f.stuck = true; x.wdt.feedOk = false; // double fault: stuck output under STOP + rejected watchdog feed
@@ -170,5 +171,19 @@ int main() {
       assert(ev.size() == 1);                          // one FaultRaised entry, not one per pass
       assert(!x.f.on[0] && !x.f.on[1] && x.e.state() == State::Locked); // outputs still forced off on every call
       PASS("double fault: one durable save and one log entry, first reason kept"); }
+    { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
+      char d2[kIdLen], z2[kIdLen];
+      assert(x.m.createDevice(DeviceInput{"V2", 1, true}, d2) == Status::Ok);
+      assert(x.m.createZone(ZoneInput{"B", "", "", d2, true, 10, 30, 100, 3}, z2) == Status::Ok);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 10, id) == Status::Ok && x.q.enqueue(z2, 10, TaskSource::Manual, 10, id) == Status::Ok);
+      assert(x.f.on[0] && x.q.queuedCount() == 1);
+      x.stop.down = true; assert(x.s.stopActive()); // STOP seen only by a command source (network task), not by the loop
+      x.stop.down = false;                          // released before the loop polls (loop stalled past the release window)
+      assert(x.s.stopLatched() && x.s.stopActive() && x.s.unlock(15) == Status::StopActive);
+      x.s.poll(20); x.q.tick(20); x.q.tick(20000);   // next loop pass: the latch alone locks and flushes
+      assert(!x.f.on[0] && !x.f.on[1] && !x.q.running() && x.q.queuedCount() == 0 && x.e.state() == State::Locked && x.s.stopLatched());
+      assert(x.s.rearm(30) == Status::Ok && x.e.state() == State::Locked);   // rearm never unlocks
+      assert(x.s.unlock(40) == Status::Ok && !x.q.running() && !x.f.on[0] && !x.f.on[1]); // and nothing resumes
+      PASS("STOP seen only via stopActive() stays latched after release; next pass locks and flushes"); }
     printf("%d passed\n", count);
 }
