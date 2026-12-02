@@ -95,6 +95,11 @@ int main() {
       assert(x.s.mode() == SafetyMode::Fault && x.s.faultReason() == FaultReason::Watchdog && x.e.state() == State::Locked && !x.f.on[0]);
       assert(x.s.unlock(1) == Status::SafetyFault && x.e.state() == State::Locked);
       PASS("watchdog not armed at boot => Fault, locked, outputs off"); }
+    { Env x; x.wdt.armedOk = false; x.s.begin(0);
+      assert(x.s.mode() == SafetyMode::Fault && x.s.clearFault(1) == Status::SafetyFault && x.s.mode() == SafetyMode::Fault);
+      x.wdt.armedOk = true;
+      assert(x.s.clearFault(2) == Status::Ok && x.e.state() == State::Locked && x.s.mode() == SafetyMode::Locked);
+      PASS("clearFault refused while watchdog not armed; allowed once armed, still locked"); }
     { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
       assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 100, id) == Status::Ok);
       x.s.poll(200); assert(x.f.on[0]);

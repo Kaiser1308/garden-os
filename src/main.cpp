@@ -290,7 +290,10 @@ void setup() {
     if (initRc == ESP_ERR_INVALID_STATE) reconfRc = esp_task_wdt_reconfigure(&wcfg); // Arduino core may have armed it already
     const esp_err_t addRc = esp_task_wdt_add(nullptr);
     const bool subscribed = esp_task_wdt_status(nullptr) == ESP_OK;
-    const bool wdtArmed = (initRc == ESP_OK || (initRc == ESP_ERR_INVALID_STATE && reconfRc == ESP_OK)) && addRc == ESP_OK && subscribed;
+    // The Arduino core may already have subscribed loopTask to the TWDT; esp_task_wdt_add() then returns ESP_ERR_INVALID_ARG
+    // while status() is ESP_OK. That is a healthy, protected task, so accept it; any other add failure is not armed.
+    const bool initOk = initRc == ESP_OK || (initRc == ESP_ERR_INVALID_STATE && reconfRc == ESP_OK);
+    const bool wdtArmed = initOk && subscribed && (addRc == ESP_OK || addRc == ESP_ERR_INVALID_ARG);
     watchdog.setArmed(wdtArmed); // known before safety.begin(): an unarmed watchdog faults the supervisor (locked, outputs OFF)
     { char m[96]; snprintf(m, sizeof m, "WDT init=%d reconf=%d add=%d subscribed=%d armed=%d", static_cast<int>(initRc), static_cast<int>(reconfRc), static_cast<int>(addRc), subscribed ? 1 : 0, wdtArmed ? 1 : 0); say(m); }
     bootStack();
