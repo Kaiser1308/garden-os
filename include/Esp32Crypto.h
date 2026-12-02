@@ -4,6 +4,7 @@
 #ifdef ARDUINO
 #include <mbedtls/ctr_drbg.h>
 #include "Crypto.h"
+#include "Gateway.h"
 namespace garden {
 
 class MbedPbkdf2Backend : public Pbkdf2Backend {
@@ -71,14 +72,19 @@ public:
     bool begin();                         // false = crypto unavailable (worker/noise source missing): auth must stay disabled
     RandomSource& random() { return rng_; }
     PasswordHasher& hasher() { return isolated_; }   // safe for non-loop tasks only; refuses on the loop task
+    PasswordHasher& directHasher() { return direct_; } // blocking: ONLY inside a worker job (the isolated hasher would deadlock on its own worker)
+    bool startWorker(void (*fn)(void*), void* ctx) { return ok_ && runner_.startFn(fn, ctx); }
+    void setLock(Lockable* l) { lock_ = l; }           // shared firmware lock; guards the RNG use in the self-check
     bool startCheck(CryptoCheck& out);    // async; false if the worker is busy
     bool startBench(CryptoBench& out, uint32_t iterations);
     bool beginOk() const { return ok_; }
+    EspRawEntropy& entropy() { return raw_; }
 private:
     MbedPbkdf2Backend backend_; Pbkdf2Hasher direct_{backend_};
     EspRawEntropy raw_; MbedCtrDrbg drbg_; ConditionedRandom rng_{raw_, drbg_};
     FreeRtosJobRunner runner_; LoopTaskGuard guard_; IsolatedHasher isolated_{direct_, runner_, guard_};
     bool ok_ = false;
+    Lockable* lock_ = nullptr;
     CryptoCheck* check_ = nullptr; CryptoBench* bench_ = nullptr;
     static void checkJob(void* self); static void benchJob(void* self);
 };

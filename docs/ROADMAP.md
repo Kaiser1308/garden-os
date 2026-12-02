@@ -250,3 +250,14 @@ Separate result lines:
 - Simulation: **10/10 SIM PASS** on the esp32dev_sim PlatformIO binary (run in this session). Host unit: 10 suites pass. Target build: esp32dev and esp32dev_sim SUCCESS.
 - Limitation: the 240 MHz production binary (`esp32dev`) is still never simulated and never flashes the sim env. Owner decision pending: pin production to 160 MHz, or keep the gap.
 - Watchdog check (requested after the worker's finding): setup now logs `WDT add=0 subscribed=1` and the feed reports `WDT_FEED_FAIL` if ever rejected; neither fired, so the loop task is armed and every firmware feed succeeded. A single `esp_task_wdt_reset: task not found` line at boot comes from a caller outside the project code and is unexplained; it is not a failure of the safety feed. Real-board confirmation is still required.
+
+## Open owner decision (noted 2026-12-02): production CPU clock vs simulation
+The 240 MHz production binary (`esp32dev`) is never simulated; only `esp32dev_sim` (160 MHz) is. Options: (a) set f_cpu 160 MHz on `esp32dev` so the simulated and flashed binaries are identical; (b) keep 240 MHz and accept the gap. Undecided; default stays (b) until the owner chooses. Also pending: pioarduino/Velxio image pinning, real-board confirmation of the watchdog and PBKDF2 benchmark.
+
+## M6c: network task, shared lock, serial provisioning (2026-12-02)
+Separate result lines:
+- **Host unit:** 11 suites pass (new: gateway, 6 tests: two-phase login with hash outside the lock, lockout/failure mapping, provisioning validation and durability, account/Wi-Fi persistence and hostile snapshots, end-to-end HTTP exchange). ASan+UBSan, -Werror. Actually run.
+- **Target build:** esp32dev and esp32dev_sim SUCCESS. RAM 26.7%, Flash 76.2% (Wi-Fi stack; the 1.3 MB app partition is getting tight).
+- **Simulation (PlatformIO binary of esp32dev_sim):** 11/11 SIM PASS (new 11: serial provisioning persists across reboot, refused while unlocked, bad input rejected, serial log contains no secrets). The emulator has no usable network: **Wi-Fi association, the listener and any HTTP request are NOT exercised**; the scenario only shows the task starts and reports state=connecting without disturbing the valve logic.
+- **Hardware verification:** NOT performed (Wi-Fi, HTTP serving, reconnect behaviour, RF/entropy interplay, PBKDF2 timing).
+- **Limitations:** see docs/SECURITY.md (M6c notes). Not done: API endpoints for settings/automation (Issue #7), UI hosting (Issue #9), rate limiting per client, TLS.

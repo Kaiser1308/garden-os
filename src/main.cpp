@@ -6,6 +6,8 @@
 #include "NvsBlobStore.h"
 #include "Storage.h"
 #include "Esp32Crypto.h"
+#include "Esp32Net.h"
+#include "Provision.h"
 #if !defined(GARDEN_LED_PROTOTYPE) || GARDEN_LED_PROTOTYPE != 1
 #error This firmware is a bench-only LED prototype. Relay deployment is not supported.
 #endif
@@ -65,7 +67,7 @@ NoStopInput stopInput;
 TaskWatchdog watchdog;
 EventLog events;
 SafetySupervisor safety(engine, tasks, lockStore, stopInput, watchdog);
-char line[48];
+char line[160]; // longest command: user_add <name> <role> <64-char password>
 size_t used = 0;
 bool overflow = false;
 const char* stateName(State s) {
@@ -106,9 +108,32 @@ const char* startResultName(Status s) {
     }
 }
 // ---- crypto (M6b-2): adapters only; not yet used by any network service. All heavy work runs on the core-0 worker; the loop only polls flags.
-EspCryptoStack crypto; CryptoCheck chk; CryptoBench bench; bool chkPending = false, benchPending = false;
+EspCryptoStack crypto;
+// ---- M6c: shared firmware lock + API + provisioning. The loop holds fwLock for each pass; the network task and the crypto worker take it per request.
+FreeRtosMutex fwLock;
+NvsBlobStore wifiNvs("gwifi");                 // dedicated NVS namespace for Wi-Fi settings
+DurableWifiStore wifiStore(wifiNvs);
+DurableAuthStore authStore(nvs);
+AuthService auth(crypto.hasher(), crypto.random());
+ApiService api(cfg, tasks, safety, events, auth, crypto.random());
+ApiGateway gateway(api, auth, crypto.hasher(), fwLock);
+EspNetServer net;
+WifiStaging wifiStage;
+bool wifiOk = false;
+struct UserJob { char name[kUserNameMax + 1]; char pass[kPasswordMax + 1]; Role role; volatile bool done; Status st; } ujob;
+bool userPending = false;
+void userJobFn(void*) { // runs on the crypto worker: hash without holding the firmware lock
+    ujob.st = provisionUser(auth, crypto.directHasher(), fwLock, ujob.name, ujob.pass, ujob.role);
+    memset(ujob.pass, 0, sizeof ujob.pass);
+    ujob.done = true;
+}
+CryptoCheck chk; CryptoBench bench; bool chkPending = false, benchPending = false;
 void pollCrypto() {
     char m[96];
+    if (userPending && ujob.done) {
+        userPending = false;
+        say(ujob.st == Status::Ok ? "OK user added" : ujob.st == Status::Busy ? "USER_ADD_FAILED BUSY" : ujob.st == Status::LimitReached ? "USER_ADD_FAILED LIMIT" : ujob.st == Status::InvalidPayload ? "USER_ADD_FAILED INVALID" : "USER_ADD_FAILED STORAGE");
+    }
     if (chkPending && chk.done) {
         chkPending = false;
         snprintf(m, sizeof m, "CRYPTO selftest=%s rng_source=%s rng=%s health=%s", chk.selfTest ? "PASS" : "FAIL", chk.rngReady ? "READY" : "NOT_READY", chk.rngOk ? "OK" : "FAIL", chk.rngHealthy ? "OK" : "FAIL");
@@ -174,6 +199,35 @@ void command(const char* cmd) {
             static_cast<unsigned>(cfg.deviceCount()), static_cast<unsigned long>(cfg.revision()));
         say(msg); return;
     }
+    // ---- provisioning (USB serial only, only while LOCKED). Secrets are never echoed, logged or kept after use.
+    if (!strncmp(cmd,"wifi_",5) || !strncmp(cmd,"user_add ",9)) {
+        if (engine.state() != State::Locked) { say("REJECTED not locked"); return; }
+        if (!strncmp(cmd,"wifi_ssid ",10)) { say(wifiStage.setSsid(cmd + 10) == Status::Ok ? "OK ssid staged" : "INVALID"); return; }
+        if (!strncmp(cmd,"wifi_pass ",10)) { say(wifiStage.setPass(cmd + 10) == Status::Ok ? "OK pass staged" : "INVALID"); return; }
+        if (!strcmp(cmd,"wifi_save")) { const Status s = wifiStage.commit(wifiStore); say(s == Status::Ok ? "OK wifi saved (reboot to apply)" : s == Status::InvalidPayload ? "INVALID need ssid and pass" : "STORAGE_ERROR"); return; }
+        if (!strcmp(cmd,"wifi_clear")) { wifiStage.wipe(); say("OK staging cleared"); return; }
+        if (!strncmp(cmd,"user_add ",9)) {
+            const char* p = cmd + 9; const char* sp = strchr(p, ' ');
+            const char* sp2 = sp ? strchr(sp + 1, ' ') : nullptr;
+            if (!sp || !sp2 || sp - p > static_cast<long>(kUserNameMax)) { say("INVALID usage: user_add <name> <admin|operator> <password>"); return; }
+            const size_t rl = static_cast<size_t>(sp2 - (sp + 1));
+            const Role role = (rl == 5 && !strncmp(sp + 1, "admin", 5)) ? Role::Admin : (rl == 8 && !strncmp(sp + 1, "operator", 8)) ? Role::Operator : Role::None;
+            const char* pw = sp2 + 1;
+            if (role == Role::None || strlen(pw) > kPasswordMax) { say("INVALID"); return; }
+            if (userPending) { say("BUSY"); return; }
+            memset(&ujob, 0, sizeof ujob);
+            memcpy(ujob.name, p, static_cast<size_t>(sp - p)); strcpy(ujob.pass, pw); ujob.role = role;
+            if (!crypto.startWorker(userJobFn, nullptr)) { memset(&ujob, 0, sizeof ujob); say("BUSY"); return; }
+            userPending = true; say("USER_ADD started"); return;
+        }
+        say("INVALID"); return;
+    }
+    if (!strcmp(cmd,"net")) {
+        const NetState ns = net.state();
+        char nm[96]; snprintf(nm, sizeof nm, "NET provisioned=%d wifi=%d users=%u state=%s served=%u", provisioned(wifiOk, auth.userCount(), crypto.beginOk()) ? 1 : 0, wifiOk ? 1 : 0, static_cast<unsigned>(auth.userCount()),
+            ns == NetState::Off ? "off" : ns == NetState::Connecting ? "connecting" : ns == NetState::Listening ? "listening" : "failed", static_cast<unsigned>(net.served()));
+        say(nm); return;
+    }
     if (!strcmp(cmd,"crypto")) { if (chkPending || benchPending) say("BUSY"); else if (crypto.startCheck(chk)) { chkPending = true; say("CRYPTO started"); } else say("CRYPTO unavailable"); return; }
     if (!strncmp(cmd,"cryptobench ",12)) {
         const long n = atol(cmd + 12);
@@ -212,6 +266,7 @@ void pollSerial() {
         if (c=='!') { tasks.emergencyStop(millis()); used=0; overflow=true; say("LOCKED"); continue; }
         if (c=='\r' || c=='\n') {
             if (!overflow && used) { line[used]='\0'; command(line); }
+            memset(line, 0, sizeof line); // never keep a command (it may hold a secret) after it ran
             if (overflow) say("Line discarded");
             used=0; overflow=false; continue;
         }
@@ -230,13 +285,29 @@ void setup() {
     const esp_err_t addRc = esp_task_wdt_add(nullptr);
     { char m[64]; snprintf(m, sizeof m, "WDT add=%d subscribed=%d", static_cast<int>(addRc), esp_task_wdt_status(nullptr) == ESP_OK ? 1 : 0); say(m); }
     bootStack();
-    say(crypto.begin() ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // adapters only; failure just leaves crypto (and later auth) unavailable
+    const bool cryptoOk = crypto.begin();
+    say(cryptoOk ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // failure leaves crypto, auth and the network unavailable; irrigation is unaffected
+    crypto.setLock(&fwLock);
+    if (cryptoOk) api.begin();
+    auth.setStore(&authStore);
+    static AuthState as;
+    const LoadResult ar = authStore.load(as);
+    if (ar == LoadResult::Ok) { if (auth.restore(as) != Status::Ok) say("AUTH_STORE_INVALID"); }
+    else if (ar != LoadResult::Empty) say("AUTH_STORE_CORRUPT"); // accounts unavailable => network stays off
+    memset(&as, 0, sizeof as);
+    static WifiConfig wc;
+    wifiOk = wifiNvs.begin() && wifiStore.load(wc) == LoadResult::Ok;
+    if (provisioned(wifiOk, auth.userCount(), cryptoOk) && net.begin(wc, gateway, crypto.entropy())) say("NET starting (station, HTTP :80, trusted LAN only)");
+    else say("NET off (not provisioned)");
+    memset(&wc, 0, sizeof wc);
 }
 void loop() {
+    fwLock.lock();           // one lock shared with the network task and crypto worker; every holder is bounded
     safety.poll(millis());   // stall detection + watchdog feed
     tasks.tick(millis());    // ticks the engine, completes/expires/dispatches
     sched.poll(millis());    // never fires without a valid clock
     pollSerial();
     pollCrypto();
     tasks.tick(millis());
+    fwLock.unlock();
 }

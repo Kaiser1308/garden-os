@@ -7,7 +7,8 @@
 namespace garden {
 class NvsBlobStore : public BlobStore {
 public:
-    bool begin() { return ok_ = prefs_.begin("garden", false); }
+    explicit NvsBlobStore(const char* ns = "garden") : ns_(ns) {}
+    bool begin() { return ok_ = prefs_.begin(ns_, false); }
     bool read(const char* key, uint8_t* buf, size_t cap, size_t& len) override {
         if (!ok_ || !prefs_.isKey(key)) return false;
         const size_t n = prefs_.getBytesLength(key);
@@ -19,7 +20,7 @@ public:
         return ok_ && len > 0 && prefs_.putBytes(key, buf, len) == len;
     }
 private:
-    Preferences prefs_; bool ok_ = false;
+    const char* ns_; Preferences prefs_; bool ok_ = false;
 };
 }
 #endif

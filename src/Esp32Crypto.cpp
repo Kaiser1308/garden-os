@@ -96,8 +96,11 @@ void EspCryptoStack::checkJob(void* p) {
     c->selfTest = pbkdf2SelfTest(s->backend_);
     c->selfTestUs = micros() - t0;
     c->rngReady = s->raw_.ready();
-    uint8_t buf[16]; c->rngOk = s->rng_.fill(buf, sizeof buf); memset(buf, 0, sizeof buf);   // bytes are discarded, never printed
-    c->rngHealthy = s->rng_.healthy();
+    uint8_t buf[16];
+    if (s->lock_) s->lock_->lock();                         // ConditionedRandom is not thread-safe
+    c->rngOk = s->rng_.fill(buf, sizeof buf); c->rngHealthy = s->rng_.healthy();
+    if (s->lock_) s->lock_->unlock();
+    memset(buf, 0, sizeof buf);                              // bytes are discarded, never printed
     c->done = true;
 }
 bool EspCryptoStack::startCheck(CryptoCheck& out) {

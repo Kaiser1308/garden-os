@@ -1,4 +1,5 @@
 #include "Api.h"
+#include "Crypto.h"
 #include <stdio.h>
 namespace garden {
 
@@ -20,33 +21,81 @@ bool ctEqual(const uint8_t* a, const uint8_t* b, size_t n) { uint8_t d = 0; for 
 bool ctEqualStr(const char* a, const char* b, size_t n) { return ctEqual(reinterpret_cast<const uint8_t*>(a), reinterpret_cast<const uint8_t*>(b), n); }
 }
 
-Status AuthService::addUser(const char* name, const char* password, Role role) {
+bool AuthService::persist() {
+    if (!store_) return true;
+    static AuthState s; memset(&s, 0, sizeof s); s.count = static_cast<uint32_t>(userCount_);
+    for (size_t i = 0; i < userCount_; ++i) s.users[i] = users_[i];
+    return store_->save(s);
+}
+
+Status AuthService::addUserPrepare(const char* name, const char* password, Role role, uint8_t (&salt)[16], uint32_t& iterations) {
     if (!validUserName(name) || !validPassword(password) || role == Role::None) return Status::InvalidPayload;
+    for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
+    if (userCount_ >= kMaxUsers) return Status::LimitReached;
+    if (!rng_.fill(salt, 16)) return Status::StorageError;
+    iterations = iterations_;
+    return Status::Ok;
+}
+
+Status AuthService::addUserFinish(const char* name, Role role, const uint8_t (&salt)[16], uint32_t iterations, const uint8_t (&hash)[32]) {
+    if (!validUserName(name) || role == Role::None || iterations < kPbkdf2MinIterations || iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
     for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
     if (userCount_ >= kMaxUsers) return Status::LimitReached;
     User& u = users_[userCount_];
     memset(&u, 0, sizeof u);
-    strcpy(u.name, name); u.role = role;
-    if (!rng_.fill(u.salt, sizeof u.salt)) return Status::StorageError;
-    u.version = 1; u.iterations = iterations_;
-    const CryptoResult cr = hasher_.hash(u.salt, u.iterations, password, u.hash);
-    if (cr != CryptoResult::Ok) { memset(&u, 0, sizeof u); return cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; }
+    strcpy(u.name, name); u.role = static_cast<uint8_t>(role); u.version = 1; u.iterations = iterations;
+    memcpy(u.salt, salt, 16); memcpy(u.hash, hash, 32);
     ++userCount_;
+    if (!persist()) { --userCount_; memset(&users_[userCount_], 0, sizeof(User)); return Status::StorageError; } // not durable => not created
     return Status::Ok;
 }
 
-Status AuthService::login(const char* name, const char* password, uint32_t now, char (&token)[33], Role& role) {
+Status AuthService::addUser(const char* name, const char* password, Role role) {
+    uint8_t salt[16]; uint32_t it = 0; uint8_t h[32];
+    Status s = addUserPrepare(name, password, role, salt, it);
+    if (s != Status::Ok) return s;
+    const CryptoResult cr = hasher_.hash(salt, it, password, h);
+    if (cr != CryptoResult::Ok) { memset(h, 0, sizeof h); return cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; }
+    s = addUserFinish(name, role, salt, it, h);
+    memset(h, 0, sizeof h);
+    return s;
+}
+
+Status AuthService::restore(const AuthState& s) {
+    if (s.count > kMaxUsers) return Status::InvalidPayload;
+    for (uint32_t i = 0; i < s.count; ++i) {
+        const AuthUser& u = s.users[i];
+        if (memchr(u.name, 0, sizeof u.name) == nullptr || !validUserName(u.name)) return Status::InvalidPayload;
+        if (u.role != static_cast<uint8_t>(Role::Admin) && u.role != static_cast<uint8_t>(Role::Operator)) return Status::InvalidPayload;
+        if (u.version != 1 || u.iterations < kPbkdf2MinIterations || u.iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
+        for (uint32_t j = 0; j < i; ++j) if (!strcmp(s.users[j].name, u.name)) return Status::InvalidPayload;
+    }
+    memset(users_, 0, sizeof users_);
+    for (uint32_t i = 0; i < s.count; ++i) users_[i] = s.users[i];
+    userCount_ = s.count;
+    return Status::Ok;
+}
+
+Status AuthService::loginPrepare(const char* name, uint32_t now, uint8_t (&salt)[16], uint32_t& iterations) {
     if (locked_) {
         if (now - lockedAt_ < kLoginLockMs) return Status::Busy;
         locked_ = false; fails_ = 0;
     }
-    // Always hash once (against a dummy salt for unknown users) so timing does not reveal which names exist.
+    // Unknown users get a dummy salt so the caller always hashes once and timing does not reveal which names exist.
     const User* u = nullptr;
     for (size_t i = 0; i < userCount_; ++i) if (name && strcmp(users_[i].name, name) == 0) u = &users_[i];
-    static const uint8_t kDummySalt[16] = {0};
-    uint8_t h[32];
-    const CryptoResult cr = hasher_.hash(u ? u->salt : kDummySalt, u ? u->iterations : iterations_, password ? password : "", h);
-    if (cr != CryptoResult::Ok) { memset(h, 0, sizeof h); return cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; } // never counted as a wrong password
+    if (u) { memcpy(salt, u->salt, 16); iterations = u->iterations; }
+    else { memset(salt, 0, 16); iterations = iterations_; }
+    return Status::Ok;
+}
+
+Status AuthService::loginComplete(const char* name, const uint8_t (&h)[32], uint32_t now, char (&token)[33], Role& role) {
+    if (locked_) {
+        if (now - lockedAt_ < kLoginLockMs) return Status::Busy;
+        locked_ = false; fails_ = 0;
+    }
+    const User* u = nullptr;
+    for (size_t i = 0; i < userCount_; ++i) if (name && strcmp(users_[i].name, name) == 0) u = &users_[i];
     const bool ok = u && ctEqual(h, u->hash, 32);
     if (!ok) {
         if (++fails_ >= kLoginFailLimit) { locked_ = true; lockedAt_ = now; }
@@ -64,9 +113,20 @@ Status AuthService::login(const char* name, const char* password, uint32_t now, 
     if (!rng_.fill(rnd, sizeof rnd)) return Status::StorageError;
     static const char* H = "0123456789abcdef";
     for (size_t i = 0; i < 16; ++i) { slot->token[2 * i] = H[rnd[i] >> 4]; slot->token[2 * i + 1] = H[rnd[i] & 15]; }
-    slot->token[32] = 0; slot->used = true; slot->role = u->role; slot->lastMs = now;
-    memcpy(token, slot->token, 33); role = u->role;
+    slot->token[32] = 0; slot->used = true; slot->role = static_cast<Role>(u->role); slot->lastMs = now;
+    memcpy(token, slot->token, 33); role = slot->role;
     return Status::Ok;
+}
+
+Status AuthService::login(const char* name, const char* password, uint32_t now, char (&token)[33], Role& role) {
+    uint8_t salt[16]; uint32_t it = 0; uint8_t h[32];
+    const Status p = loginPrepare(name, now, salt, it);
+    if (p != Status::Ok) return p;
+    const CryptoResult cr = hasher_.hash(salt, it, password ? password : "", h);
+    if (cr != CryptoResult::Ok) { memset(h, 0, sizeof h); return cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; } // never counted as a wrong password
+    const Status s = loginComplete(name, h, now, token, role);
+    memset(h, 0, sizeof h);
+    return s;
 }
 
 void AuthService::logout(const char* token) {
@@ -243,7 +303,9 @@ void ApiService::route(Ctx& c) {
             const JsonField* u = fld(c.body, "username", JsonType::String); const JsonField* p = fld(c.body, "password", JsonType::String);
             if (!c.haveBody || !u || !p) { fail(o, Status::InvalidPayload); return; }
             char tok[33]; Role r;
-            const Status st = auth_.login(u->str, p->str, c.now, tok, r);
+            Status st;
+            if (pre_) { st = pre_->st == Status::Ok ? auth_.loginComplete(u->str, pre_->hash, c.now, tok, r) : pre_->st; }
+            else st = auth_.login(u->str, p->str, c.now, tok, r);
             if (st == Status::Busy) { failRaw(o, 429, "RATE_LIMITED", "Thử lại sau"); return; }
             if (st == Status::InvalidPayload) { failRaw(o, 401, "UNAUTHORIZED", "Sai tên đăng nhập hoặc mật khẩu"); return; }
             if (st != Status::Ok) { failRaw(o, 503, "UNAVAILABLE", "Không thể tạo phiên"); return; }

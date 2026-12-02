@@ -49,7 +49,7 @@ size_t httpFormatError(int status, char* out, size_t cap);
 
 class HttpExchange {
 public:
-    explicit HttpExchange(ApiService& api) : api_(api) {}
+    explicit HttpExchange(ApiHandler& api) : api_(api) {}
     void begin(uint32_t now);                                  // new connection
     bool feed(const uint8_t* d, size_t n, uint32_t now);       // true when a response is ready
     bool poll(uint32_t now);                                   // timeouts
@@ -57,7 +57,7 @@ public:
     const char* response() const { return out_; }
     size_t responseLen() const { return outLen_; }
 private:
-    ApiService& api_; HttpRequestParser parser_;
+    ApiHandler& api_; HttpRequestParser parser_;
     ApiResponse apiResp_; char out_[kApiRespMax + 320]; size_t outLen_ = 0; bool ready_ = false;
     void finish(uint32_t now);
 };

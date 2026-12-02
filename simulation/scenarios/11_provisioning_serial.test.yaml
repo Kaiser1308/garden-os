@@ -1,0 +1,50 @@
+name: '11 USB-serial provisioning: Wi-Fi + admin account persist; refused when unlocked; secrets never echoed'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'NET off (not provisioned)'
+  - write-serial: "net\n"
+  - wait-serial: 'NET provisioned=0 wifi=0 users=0 state=off'
+  - write-serial: "wifi_save\n"
+  - wait-serial: 'INVALID need ssid and pass'
+  - write-serial: "wifi_ssid SimNetwork\n"
+  - wait-serial: 'OK ssid staged'
+  - write-serial: "wifi_pass short\n"
+  - wait-serial: 'INVALID'
+  - write-serial: "wifi_pass Zq9-sim-passphrase\n"
+  - wait-serial: 'OK pass staged'
+  - write-serial: "wifi_save\n"
+  - wait-serial: 'OK wifi saved'
+  - write-serial: "user_add admin admin Zq9-admin-secret\n"
+  - wait-serial: 'USER_ADD started'
+  - wait-serial: 'OK user added'
+  - write-serial: "user_add admin admin Zq9-admin-secret\n"
+  - wait-serial: 'USER_ADD started'
+  - wait-serial: 'USER_ADD_FAILED INVALID'
+  - write-serial: "user_add bob root Zq9-admin-secret\n"
+  - wait-serial: 'INVALID'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "wifi_ssid Other\n"
+  - wait-serial: 'REJECTED not locked'
+  - write-serial: "user_add eve admin Zq9-eve-secret\n"
+  - wait-serial: 'REJECTED not locked'
+  - write-serial: "reboot\n"
+  - wait-serial: 'REBOOTING'
+  - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'NET starting'
+  - write-serial: "net\n"
+  - wait-serial: 'NET provisioned=1 wifi=1 users=1'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 5\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
