@@ -58,6 +58,7 @@ Status SafetySupervisor::rearm(uint32_t now) {
 
 Status SafetySupervisor::clearFault(uint32_t now) {
     if (stop_.asserted()) return Status::StopActive;
+    if (!engine_.outputsInactive()) return Status::OutputActive;     // never clear the latch/fault while readback shows an output on
     if (!wdt_.armed()) return Status::SafetyFault;                   // cannot recover while the watchdog is not protecting the loop
     if (budget_ && budget_->faulted()) return Status::SafetyFault; // budget has its own explicit recovery
     if (!lock_.save(false)) return Status::StorageError;           // stay faulted if not durable

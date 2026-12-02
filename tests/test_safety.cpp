@@ -80,6 +80,14 @@ int main() {
       assert(x.s.stopLatched() && x.s.mode() == SafetyMode::Fault && x.s.faultReason() == FaultReason::StopAsserted);
       x.s.poll(30); assert(x.s.faultReason() == FaultReason::StopAsserted);
       PASS("stuck output under STOP raises fault"); }
+    { Env x; assert(x.s.unlock(1) == Status::Ok);
+      x.stop.down = true; x.f.stuck = true; x.s.poll(20); x.stop.down = false;
+      assert(x.s.mode() == SafetyMode::Fault && x.s.stopLatched());
+      assert(x.s.clearFault(30) == Status::OutputActive);
+      assert(x.s.mode() == SafetyMode::Fault && x.s.stopLatched() && x.s.unlock(31) == Status::SafetyFault);
+      x.f.stuck = false;
+      assert(x.s.clearFault(40) == Status::Ok && x.s.mode() == SafetyMode::Locked && !x.s.stopLatched());
+      PASS("clearFault refused while output readback is active; ok once inactive"); }
     { Env x; x.stop.down = true; x.s.begin(0);
       assert(x.s.stopLatched() && x.s.unlock(1) == Status::StopActive && x.s.rearm(1) == Status::StopActive);
       PASS("STOP held at boot blocks unlock"); }
