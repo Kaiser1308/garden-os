@@ -3,8 +3,9 @@
 #include <cstdio>
 using namespace garden;
 struct Fake : Output {
-    bool on[2] = {false, false};
+    bool on[2] = {false, false}, stuck = false; // stuck: readback says active even after allOff()
     void allOff() override { on[0] = on[1] = false; }
+    bool allInactive() const override { return !stuck && !on[0] && !on[1]; }
     void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; }
 };
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
@@ -66,6 +67,19 @@ int main() {
       assert(x.s.rearm(50) == Status::Ok && x.e.state() == State::Locked && !x.q.running()); // rearm does not unlock/resume
       assert(x.s.unlock(60) == Status::Ok && !x.f.on[0] && !x.q.running());
       PASS("physical STOP latches; needs release + rearm + explicit unlock; no resume"); }
+    { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 10, id) == Status::Ok);
+      x.stop.down = true; x.s.poll(20); x.stop.down = false;
+      x.f.stuck = true;
+      assert(x.s.rearm(30) == Status::OutputActive && x.s.stopLatched());
+      x.f.stuck = false;
+      assert(x.s.rearm(40) == Status::Ok && !x.s.stopLatched());
+      PASS("rearm refused while output readback is active; ok once inactive"); }
+    { Env x; assert(x.s.unlock(1) == Status::Ok);
+      x.stop.down = true; x.f.stuck = true; x.s.poll(20);
+      assert(x.s.stopLatched() && x.s.mode() == SafetyMode::Fault && x.s.faultReason() == FaultReason::StopAsserted);
+      x.s.poll(30); assert(x.s.faultReason() == FaultReason::StopAsserted);
+      PASS("stuck output under STOP raises fault"); }
     { Env x; x.stop.down = true; x.s.begin(0);
       assert(x.s.stopLatched() && x.s.unlock(1) == Status::StopActive && x.s.rearm(1) == Status::StopActive);
       PASS("STOP held at boot blocks unlock"); }

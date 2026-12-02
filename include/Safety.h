@@ -49,7 +49,7 @@ public:
     void poll(uint32_t now);
     // Explicit operator unlock. Refused while faulted, STOP asserted/latched, or boot checks failed.
     Status unlock(uint32_t now);
-    // Releases the STOP latch once the physical input is released. Never unlocks; never resumes tasks.
+    // Releases the STOP latch once the physical input is released and output readback is inactive (else OutputActive). Never unlocks; never resumes tasks.
     Status rearm(uint32_t now);
     // Explicit recovery after a Fault: needs STOP released; clears the durable lock only if the save succeeds.
     Status clearFault(uint32_t now);

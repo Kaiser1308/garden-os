@@ -26,6 +26,10 @@ void SafetySupervisor::poll(uint32_t now) {
         if (!stopLatched_ || engine_.state() != State::Locked) tasks_.emergencyStop(now);
         stopLatched_ = true;
     }
+    if (stopLatched_ && !engine_.outputsInactive()) { // re-assert OFF every pass while latched; still active => fault
+        tasks_.emergencyStop(now);
+        if (!engine_.outputsInactive() && !(fault_ && reason_ == FaultReason::StopAsserted)) raiseFault(FaultReason::StopAsserted, now);
+    }
     if (haveLast_ && wasRunning_ && now - last_ > kLoopStallMs) { // deadline may have been overshot
         ++stalls_;
         raiseFault(FaultReason::LoopStall, now);
@@ -47,6 +51,7 @@ Status SafetySupervisor::unlock(uint32_t now) {
 Status SafetySupervisor::rearm(uint32_t now) {
     (void)now;
     if (stop_.asserted()) return Status::StopActive;
+    if (!engine_.outputsInactive()) return Status::OutputActive; // readback still shows an output on: stay latched
     stopLatched_ = false; // does NOT unlock: unlock() is a separate explicit act
     return Status::Ok;
 }

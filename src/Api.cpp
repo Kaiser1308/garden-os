@@ -184,6 +184,7 @@ ErrInfo mapStatus(Status s) {
         case Status::MidnightGuard: return {409, "CLOCK_INVALID", "Quá gần nửa đêm, không thể bắt đầu"};
         case Status::SafetyFault: return {409, "SAFETY_FAULT", "Hệ thống đang ở trạng thái lỗi an toàn"};
         case Status::StopActive: return {409, "STOP_ACTIVE", "Nút dừng khẩn đang được nhấn hoặc chưa nhả"};
+        case Status::OutputActive: return {409, "OUTPUT_ACTIVE", "Đầu ra vẫn đang bật, không thể kích hoạt lại"};
         default: return {500, "INTERNAL", "Lỗi nội bộ"};
     }
 }

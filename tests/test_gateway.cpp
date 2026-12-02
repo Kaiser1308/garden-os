@@ -10,7 +10,7 @@ using namespace garden;
 static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
-struct Fake : Output { bool on[2] = {false, false}; void allOff() override { on[0] = on[1] = false; } void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; } };
+struct Fake : Output { bool on[2] = {false, false}; void allOff() override { on[0] = on[1] = false; } bool allInactive() const override { return !on[0] && !on[1]; } void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; } };
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct LStore : LockStore { bool locked = false, has = false; LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; } bool save(bool l) override { locked = l; has = true; return true; } };
 struct Stop : StopInput { bool asserted() override { return false; } };

@@ -15,7 +15,7 @@ struct Mem : BlobStore { // simulated flash/NVS with injectable failures
         if (tearAfter >= 0) { m[k].assign(b, b + ((size_t)tearAfter < len ? (size_t)tearAfter : len)); return false; }
         m[k].assign(b, b + len); return true; }
 };
-struct Fake : Output { void allOff() override {} void energize(uint8_t) override {} };
+struct Fake : Output { void allOff() override {} bool allInactive() const override { return true; } void energize(uint8_t) override {} };
 static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 

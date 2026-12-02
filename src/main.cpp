@@ -23,11 +23,13 @@ public:
     void begin() {
         for (auto pin : pins) {
             gpio_set_level(pin, 0); // preload latch before output enable
-            gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+            gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT); // input buffer on so gpio_get_level() reads the pad
         }
         allOff();
     }
     void allOff() override { for (auto pin : pins) gpio_set_level(pin, 0); }
+    // Reads the pad level of each pin (not valve position or flow): active if any pin reads high.
+    bool allInactive() const override { for (auto pin : pins) if (gpio_get_level(pin) != 0) return false; return true; }
     void energize(uint8_t zone) override {
         allOff();
         if (zone < 2) gpio_set_level(pins[zone], 1);

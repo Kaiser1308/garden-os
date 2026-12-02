@@ -4,7 +4,7 @@
 #include <string>
 using namespace garden;
 struct Fake : Output { bool on[2] = {false, false};
-    void allOff() override { on[0] = on[1] = false; }
+    void allOff() override { on[0] = on[1] = false; } bool allInactive() const override { return !on[0] && !on[1]; }
     void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; } };
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct LStore : LockStore { bool locked = false, has = false;

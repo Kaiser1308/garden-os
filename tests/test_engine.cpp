@@ -5,6 +5,7 @@ using namespace garden;
 struct Fake : Output {
     bool a=false,b=false;
     void allOff() override {a=b=false;}
+    bool allInactive() const override { return !a && !b; }
     void energize(uint8_t z) override { assert(!a&&!b); assert(z<2); if(z==0)a=true;else b=true; }
 };
 int main() {

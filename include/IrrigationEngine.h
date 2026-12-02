@@ -8,6 +8,9 @@ public:
     virtual ~Output() = default;
     virtual void allOff() = 0;
     virtual void energize(uint8_t zone) = 0;
+    // Reads back the driven pad level of every output. NOT proof the valve is closed or water stopped: it only
+    // shows the controller is no longer commanding any output on.
+    virtual bool allInactive() const = 0;
 };
 // Bench-only runtime: all calls must come from the same execution context.
 class IrrigationEngine {
@@ -21,6 +24,7 @@ public:
     void stop();
     void lock();
     void unlock();
+    bool outputsInactive() const { return output_.allInactive(); }
     State state() const { return state_; }
     int activeZone() const { return active_; }
     uint32_t remainingMs(uint32_t now) const;

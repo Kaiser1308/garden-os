@@ -24,7 +24,7 @@ enum class Status {
     DeviceInUse, ChannelInUse, DeviceBound, DeviceDisabled, ZoneDisabled, LimitReached,
     RevisionConflict, StorageError, IdExhausted, SystemLocked, Busy,
     DuplicateTask, QueueFull, ClockInvalid, TaskNotFound, ScheduleNotFound, Paused,
-    DailyLimitExceeded, MidnightGuard, SafetyFault, StopActive
+    DailyLimitExceeded, MidnightGuard, SafetyFault, StopActive, OutputActive
 };
 
 struct DeviceConfig {

@@ -13,7 +13,7 @@ struct Mem : BlobStore {
     bool write(const char* k, const uint8_t* b, size_t len) override { if (failWrite) return false; m[k].assign(b, b + len); return true; }
 };
 struct Fake : Output { bool on[2] = {false, false}; int energize_ = 0;
-    void allOff() override { on[0] = on[1] = false; }
+    void allOff() override { on[0] = on[1] = false; } bool allInactive() const override { return !on[0] && !on[1]; }
     void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; ++energize_; } };
 struct Clock : WallClock { bool ok = true; LocalTime t{0, 0, 100}; bool valid() const override { return ok; } LocalTime now() const override { return t; }
     void set(uint8_t wd, uint16_t m, uint32_t d) { t.weekday = wd; t.minuteOfDay = m; t.dayNumber = d; } };
