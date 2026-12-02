@@ -193,6 +193,7 @@ void bootStack() {
     say(msg);
 }
 void command(const char* cmd) {
+    safety.enforceStop(millis()); // physical STOP before any command: stopAll() ticks the queue and must not dispatch a queued zone
     if (!strcmp(cmd,"stop")) { stopAll(millis()); say("OK stopped"); return; }
     if (!strcmp(cmd,"lock")) { tasks.emergencyStop(millis()); say("OK locked"); return; }
     if (!strcmp(cmd,"unlock")) {

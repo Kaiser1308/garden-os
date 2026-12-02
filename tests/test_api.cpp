@@ -197,5 +197,36 @@ int main() {
       x.sup.enforceStop(x.now); x.q.tick(x.now + 20000);
       assert(!x.f.on[0] && !x.f.on[1] && x.f.energize_ == e0 && x.q.queuedCount() == 0 && !x.q.running());
       PASS("stop_asserted_between_polls_cannot_energize"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d), d2 = x.mkDevice(1), z2 = x.mkZone(d2, "Khu B"); x.unlock();
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.f.on[0]);
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z2 + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.q.queuedCount() == 1);
+      const int e0 = x.f.energize_;
+      x.stop.down = true; // pressed; the supervisor has NOT polled yet
+      assert(x.call("POST", "/api/v1/irrigation/stop", ("{\"zone_id\":\"" + z + "\"}").c_str(), x.opTok) == 200);
+      assert(!x.f.on[1] && x.f.energize_ == e0); // B never energized
+      assert(!x.f.on[0] && x.q.queuedCount() == 0 && !x.q.running() && x.sup.stopLatched() && x.e.state() == State::Locked);
+      x.q.tick(x.now + 20000); assert(!x.f.on[1] && x.f.energize_ == e0);
+      PASS("irrigation_stop_while_stop_asserted_never_starts_queued_zone"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d), d2 = x.mkDevice(1), z2 = x.mkZone(d2, "Khu B"); x.unlock();
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.has("task_001") && x.f.on[0]);
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z2 + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.q.queuedCount() == 1);
+      const int e0 = x.f.energize_;
+      x.stop.down = true; // pressed; the supervisor has NOT polled yet
+      assert(x.call("POST", "/api/v1/tasks/task_001/cancel", nullptr, x.opTok) == 200);
+      assert(!x.f.on[1] && x.f.energize_ == e0); // B never energized
+      assert(!x.f.on[0] && x.q.queuedCount() == 0 && !x.q.running() && x.sup.stopLatched() && x.e.state() == State::Locked);
+      x.q.tick(x.now + 20000); assert(!x.f.on[1] && x.f.energize_ == e0);
+      PASS("task_cancel_while_stop_asserted_never_starts_queued_zone"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d), d2 = x.mkDevice(1), z2 = x.mkZone(d2, "Khu B"); x.unlock();
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.f.on[0]);
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z2 + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.q.queuedCount() == 1);
+      const int e0 = x.f.energize_;
+      x.now += 11000;     // A's 10 s are over but nothing has ticked: the next tick would complete A and dispatch B
+      x.stop.down = true; // pressed; the supervisor has NOT polled yet
+      assert(x.call("POST", "/api/v1/system/pause", nullptr, x.opTok) == 200);
+      assert(!x.f.on[1] && x.f.energize_ == e0); // B never energized
+      assert(!x.f.on[0] && x.q.queuedCount() == 0 && !x.q.running() && x.sup.stopLatched() && x.e.state() == State::Locked);
+      x.q.tick(x.now + 20000); assert(!x.f.on[1] && x.f.energize_ == e0);
+      PASS("system_pause_while_stop_asserted_never_starts_queued_zone"); }
     printf("%d passed\n", count);
 }

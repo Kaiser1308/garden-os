@@ -252,6 +252,9 @@ void ApiService::begin() {
 }
 
 void ApiService::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
+    // Physical STOP first, before parsing, auth or any route: a STOP pressed since the last loop pass is latched and the
+    // engine locked here, so no route (stop/cancel/pause tick the queue) can dispatch the next queued zone. Callers hold fwLock.
+    safety_.enforceStop(now);
     out.status = 500; out.body[0] = 0;
     if (!req.method || !req.path) { failRaw(out, 400, "INVALID_PAYLOAD", "Yêu cầu không hợp lệ"); return; }
     if (req.bodyLen > kApiBodyMax) { failRaw(out, 413, "PAYLOAD_TOO_LARGE", "Nội dung quá lớn"); return; }

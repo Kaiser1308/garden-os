@@ -1,6 +1,7 @@
 #pragma once
 // M4b: safety supervisor. Boot check, persistent fault lock, physical-STOP latch with explicit rearm,
-// loop-stall detection and hardware-watchdog feeding. Single-context, non-reentrant, never blocks, never writes GPIO
+// loop-stall detection and hardware-watchdog feeding. Non-reentrant: every caller (loop pass, serial command(), network-task
+// API request) holds the shared fwLock, so calls are serialized. Never blocks, never writes GPIO
 // (it only calls TaskManager/engine, which stop outputs through the one driver).
 //
 // Honest limits: software cannot act while the CPU is hung - that needs the hardware watchdog + independent STOP
