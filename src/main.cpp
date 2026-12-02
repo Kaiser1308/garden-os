@@ -41,7 +41,16 @@ IrrigationEngine engine(output);
 // chip, which boots LOCKED with outputs OFF.
 class NoStopInput : public StopInput { public: bool asserted() override { return false; } };
 class NullClock : public WallClock { public: bool valid() const override { return false; } LocalTime now() const override { return LocalTime{0, 0, 0}; } };
-class TaskWatchdog : public HardwareWatchdog { public: void feed() override { esp_task_wdt_reset(); } };
+class TaskWatchdog : public HardwareWatchdog {
+public:
+    void feed() override {
+        if (esp_task_wdt_reset() != ESP_OK && !reported_) { // never silent: a feed that is not accepted means the loop watchdog is not armed
+            reported_ = true; Serial.printf("WDT_FEED_FAIL task=%s\n", pcTaskGetName(nullptr));
+        }
+    }
+private:
+    bool reported_ = false;
+};
 constexpr uint32_t kWatchdogSeconds = 5;
 NvsBlobStore nvs;
 DurableIdAllocator ids(nvs);
@@ -218,7 +227,8 @@ void setup() {
     say("GARDEN_OS_BOOT state=LOCKED outputs=OFF"); // simulation scenarios key on this line
     const esp_task_wdt_config_t wcfg = {kWatchdogSeconds * 1000u, 0, true}; // timeout_ms, idle_core_mask, panic -> reset -> boots LOCKED
     if (esp_task_wdt_init(&wcfg) == ESP_ERR_INVALID_STATE) esp_task_wdt_reconfigure(&wcfg); // Arduino core may have armed it already
-    esp_task_wdt_add(nullptr);
+    const esp_err_t addRc = esp_task_wdt_add(nullptr);
+    { char m[64]; snprintf(m, sizeof m, "WDT add=%d subscribed=%d", static_cast<int>(addRc), esp_task_wdt_status(nullptr) == ESP_OK ? 1 : 0); say(m); }
     bootStack();
     say(crypto.begin() ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // adapters only; failure just leaves crypto (and later auth) unavailable
 }

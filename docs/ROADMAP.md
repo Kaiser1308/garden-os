@@ -243,3 +243,10 @@ Separate result lines:
 - **Hardware verification:** NOT performed. Not done on a real ESP32: iteration-count benchmark (10 000 is provisional), physical entropy behaviour, worker timing, stack use. Needs owner approval for an upload.
 - **Known limitations:** crypto is not wired into any network service yet (no AuthService instance in firmware, no persisted accounts, no provisioning command); ConditionedRandom/ApiService are not thread-safe (M6c must serialize); health tests are stuck-source detectors only; NVS (and later Wi-Fi credentials) unencrypted without flash encryption, which was not enabled; plain HTTP.
 - Decisions recorded in docs/SECURITY.md. API change: `PasswordHasher::hash` now returns CryptoResult and takes the iteration count; `AuthService` stores version and iterations per account.
+
+## Issue #3: PlatformIO binary now simulated (2026-12-02)
+- Root cause (found by a separate Opus worker, trigger proven by A/B build): Arduino core boots at 160 MHz then calls setCpuFrequencyMhz(240); Velxio's QEMU cannot survive that switch (reported as a "Cache disabled" panic). Not the IDF version, not firmware logic. Mechanism beyond the trigger is a hypothesis.
+- Fix: sim-only env `esp32dev_sim` (f_cpu 160 MHz, otherwise identical). `simulation/run.sh` now builds and simulates **that PlatformIO binary**. Cherry-picked from branch fix/pio-sim-binary (04f46b8).
+- Simulation: **10/10 SIM PASS** on the esp32dev_sim PlatformIO binary (run in this session). Host unit: 10 suites pass. Target build: esp32dev and esp32dev_sim SUCCESS.
+- Limitation: the 240 MHz production binary (`esp32dev`) is still never simulated and never flashes the sim env. Owner decision pending: pin production to 160 MHz, or keep the gap.
+- Watchdog check (requested after the worker's finding): setup now logs `WDT add=0 subscribed=1` and the feed reports `WDT_FEED_FAIL` if ever rejected; neither fired, so the loop task is armed and every firmware feed succeeded. A single `esp_task_wdt_reset: task not found` line at boot comes from a caller outside the project code and is unexplained; it is not a failure of the safety feed. Real-board confirmation is still required.

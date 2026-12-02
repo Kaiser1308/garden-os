@@ -7,6 +7,8 @@ cd "$(dirname "$0")/.."
 URL=${VELXIO_URL:-http://localhost:3080}
 IMAGE=${VELXIO_IMAGE:-ghcr.io/davidmonterocrespo24/velxio:master}
 pio run || { echo "BUILD FAILED"; exit 1; }
+# Sim-only env (identical sources/flags; CPU 160 MHz because Velxio QEMU cannot survive the 160->240 MHz switch). Never flash it.
+pio run -e esp32dev_sim || { echo "BUILD FAILED (esp32dev_sim)"; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "BLOCKED: node >= 22 not found; simulation NOT run."; exit 2; }
 command -v docker >/dev/null 2>&1 || { echo "BLOCKED: docker not found; simulation NOT run."; exit 2; }
 if ! curl -fsS -o /dev/null "$URL/health" 2>/dev/null; then
@@ -17,6 +19,5 @@ if ! curl -fsS -o /dev/null "$URL/health" 2>/dev/null; then
     sleep 5
   done
 fi
-node simulation/velxio/compile.mjs || { echo "BLOCKED: Velxio compile failed; simulation NOT run."; exit 2; }
-echo "NOTE: simulating the Velxio-toolchain build of the same sources, not the PlatformIO binary (see docs/SIMULATION.md)."
-VELXIO_FIRMWARE_B64_FILE=simulation/out/firmware.velxio.b64 node simulation/velxio/run.mjs "$@"
+echo "NOTE: simulating the PlatformIO binary of env esp32dev_sim (160 MHz); the 240 MHz production env is built but not simulated (see docs/SIMULATION.md)."
+node simulation/velxio/run.mjs "$@"
