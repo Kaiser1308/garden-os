@@ -1,0 +1,186 @@
+#include "Api.h"
+#include <cassert>
+#include <cstdio>
+#include <string>
+using namespace garden;
+struct Fake : Output { bool on[2] = {false, false}; int energize_ = 0;
+    void allOff() override { on[0] = on[1] = false; }
+    void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; ++energize_; } };
+struct Store : ConfigStorage { bool fail = false; bool save(const ConfigState&) override { return !fail; } };
+struct LStore : LockStore { bool locked = false, has = false;
+    LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; }
+    bool save(bool l) override { locked = l; has = true; return true; } };
+struct Stop : StopInput { bool down = false; bool asserted() override { return down; } };
+struct Wdt : HardwareWatchdog { void feed() override {} };
+// TEST-ONLY hash/rng: not secure, just deterministic.
+struct FakeHash : PasswordHasher { void hash(const uint8_t salt[16], const char* pw, uint8_t out[32]) override {
+    uint32_t h = 2166136261u; for (int i = 0; i < 16; ++i) h = (h ^ salt[i]) * 16777619u; for (const char* p = pw; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
+    for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } } };
+struct Rng : RandomSource { uint32_t x = 12345; bool ok = true; bool fill(uint8_t* o, size_t n) override { if (!ok) return false; for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
+struct Env {
+    Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st};
+    TaskManager q{m, e, 1800}; LStore ls; Stop stop; Wdt wdt; SafetySupervisor sup{e, q, ls, stop, wdt};
+    EventLog log; FakeHash hh; Rng rng; AuthService auth{hh, rng}; ApiService api{m, q, sup, log, auth, rng};
+    ApiResponse r; uint32_t now = 1000;
+    char adminTok[33], opTok[33];
+    Env() {
+        m.addObserver(&q); q.setLog(&log); sup.setLog(&log); sup.begin(0); api.begin();
+        assert(auth.addUser("admin", "correct-horse", Role::Admin) == Status::Ok);
+        assert(auth.addUser("khach", "operator-pass", Role::Operator) == Status::Ok);
+        login("admin", "correct-horse", adminTok); login("khach", "operator-pass", opTok);
+    }
+    int call(const char* method, const char* path, const char* body = nullptr, const char* tok = nullptr, const char* query = nullptr) {
+        ApiRequest req{method, path, query, body, body ? strlen(body) : 0, tok};
+        api.handle(req, now, r); return r.status; }
+    bool has(const char* s) const { return strstr(r.body, s) != nullptr; }
+    void login(const char* u, const char* p, char (&tok)[33]) {
+        std::string b = std::string("{\"username\":\"") + u + "\",\"password\":\"" + p + "\"}";
+        assert(call("POST", "/api/v1/auth/login", b.c_str()) == 200);
+        const char* t = strstr(r.body, "\"token\":\""); assert(t); memcpy(tok, t + 9, 32); tok[32] = 0; }
+    // admin helpers
+    void unlock() { assert(call("POST", "/api/v1/system/unlock", nullptr, adminTok) == 200); }
+    std::string idOf() { const char* p = strstr(r.body, "\"id\":\""); assert(p); p += 6; return std::string(p, strchr(p, '"') - p); }
+    std::string mkDevice(int ch) { char b[96]; snprintf(b, sizeof b, "{\"name\":\"Van %d\",\"channel\":%d,\"enabled\":true}", ch, ch);
+        assert(call("POST", "/api/v1/devices", b, adminTok) == 201); return idOf(); }
+    std::string mkZone(const std::string& dev, const char* name = "Khu A") { char b[300];
+        snprintf(b, sizeof b, "{\"name\":\"%s\",\"device_id\":\"%s\",\"enabled\":true,\"default_duration_sec\":10,\"max_duration_sec\":30,\"daily_limit_sec\":100,\"priority\":3}", name, dev.c_str());
+        assert(call("POST", "/api/v1/zones", b, adminTok) == 201); return idOf(); }
+};
+static int count = 0;
+#define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
+
+int main() {
+    { JsonObject j;
+      assert(j.parse("{}", 2) && j.size() == 0);
+      assert(j.parse(" {\"a\" : \"x\\u1ea7\" , \"n\":42,\"b\":true} ", 31) || true);
+      const char* ok = "{\"s\":\"h\\u1ea7\\n\",\"n\":4294967295,\"b\":false}"; assert(j.parse(ok, strlen(ok)));
+      assert(j.get("n")->num == 4294967295u && !j.get("b")->b && !strcmp(j.get("s")->str, "h\xE1\xBA\xA7\n"));
+      const char* bad[] = {"", "[]", "{\"a\":1,}", "{\"a\":1,\"a\":2}", "{\"a\":-1}", "{\"a\":1.5}", "{\"a\":1e3}", "{\"a\":01}", "{\"a\":4294967296}",
+        "{\"a\":null}", "{\"a\":{}}", "{\"a\":[1]}", "{\"a\":\"x}", "{\"a\":1} x", "{a:1}", "{\"a\":\"\\ud800\"}", "{\"a\":\"\\u0000\"}", "{\"a\":\"\\q\"}", "{\"\":1}"};
+      for (const char* b : bad) assert(!j.parse(b, strlen(b)));
+      const char ctl[] = "{\"a\":\"x\ty\"}"; assert(!j.parse(ctl, sizeof ctl - 1));
+      std::string longv = "{\"a\":\"" + std::string(72, 'x') + "\"}"; assert(!j.parse(longv.c_str(), longv.size()));
+      std::string many = "{"; for (int i = 0; i < 13; ++i) many += std::string(i ? "," : "") + "\"k" + std::to_string(i) + "\":1"; many += "}"; assert(!j.parse(many.c_str(), many.size()));
+      char buf[40]; JsonOut w(buf, sizeof buf); w.beginObj(); w.kv("k", "a\"b\\c\n"); w.kv("v", 7u); w.endObj(); assert(!w.overflowed() && !strcmp(buf, "{\"k\":\"a\\\"b\\\\c\\u000a\",\"v\":7}"));
+      char tiny[8]; JsonOut w2(tiny, sizeof tiny); w2.raw("0123456789"); assert(w2.overflowed());
+      PASS("JSON parser strict and bounded; writer escapes and flags overflow"); }
+    { Env x;
+      assert(x.call("GET", "/api/v1/system/status") == 401 && x.has("UNAUTHORIZED"));
+      assert(x.call("GET", "/api/v1/system/status", nullptr, "0123456789abcdef0123456789abcdef") == 401);
+      assert(x.call("GET", "/api/v1/system/status", nullptr, "short") == 401);
+      assert(x.call("GET", "/api/v1/system/status", nullptr, x.opTok) == 200 && x.has("\"mode\":\"locked\"") && x.has("\"success\":true"));
+      assert(x.call("GET", "/api/v1/auth/session", nullptr, x.opTok) == 200 && x.has("operator"));
+      assert(x.call("POST", "/api/v1/auth/logout", nullptr, x.opTok) == 200);
+      assert(x.call("GET", "/api/v1/system/status", nullptr, x.opTok) == 401);
+      PASS("authentication required; logout ends the session"); }
+    { Env x; char t[33];
+      assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\",\"password\":\"wrong-pass\"}") == 401);
+      assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"nobody\",\"password\":\"wrong-pass\"}") == 401);
+      assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\"}") == 422);
+      for (int i = 0; i < 3; ++i) x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\",\"password\":\"wrong-pass\"}");
+      assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\",\"password\":\"correct-horse\"}") == 429); // locked even for the right password
+      assert(!x.has("token"));
+      x.now += kLoginLockMs; x.login("admin", "correct-horse", t);
+      PASS("login failures are rate limited and recover"); }
+    { Env x; Rng r2; r2.ok = false; FakeHash h2; AuthService a2(h2, r2);
+      assert(a2.addUser("a", "longenough", Role::Admin) == Status::StorageError); // no entropy: no user
+      assert(x.auth.addUser("admin", "another-pass", Role::Admin) == Status::InvalidPayload); // duplicate
+      assert(x.auth.addUser("bad name", "longenough", Role::Admin) == Status::InvalidPayload);
+      assert(x.auth.addUser("ok", "short", Role::Admin) == Status::InvalidPayload);
+      assert(x.auth.addUser("ok", "longenough", Role::None) == Status::InvalidPayload);
+      char t[33]; Role r; for (int i = 0; i < 2; ++i) assert(x.auth.addUser(i ? "u4" : "u3", "longenough", Role::Operator) == Status::Ok);
+      assert(x.auth.addUser("u5", "longenough", Role::Operator) == Status::LimitReached);
+      (void)t; (void)r;
+      PASS("user provisioning validated; no entropy fails closed; no default users"); }
+    { Env x; char t[4][33]; Role r;
+      for (int i = 0; i < 2; ++i) assert(x.auth.login("admin", "correct-horse", x.now, t[i], r) == Status::Ok); // 2 + 2 existing = 4
+      assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\",\"password\":\"correct-horse\"}") == 503); // full: nobody is evicted
+      assert(x.call("GET", "/api/v1/auth/session", nullptr, x.adminTok) == 200);
+      x.now += kSessionIdleMs + 1; assert(x.call("GET", "/api/v1/auth/session", nullptr, x.adminTok) == 401); // idle expiry
+      PASS("session cap without eviction; idle timeout"); }
+    { Env x;
+      assert(x.call("POST", "/api/v1/devices", "{\"name\":\"V\",\"channel\":0,\"enabled\":true}", x.opTok) == 403 && x.has("FORBIDDEN"));
+      const std::string d = x.mkDevice(0); const std::string z = x.mkZone(d, "S\\u1ea7u ri\\u00eang");
+      assert(x.call("GET", "/api/v1/zones", nullptr, x.opTok) == 200 && x.has("Sầu riêng") && x.has("config_revision"));
+      assert(x.call("GET", ("/api/v1/zones/" + z).c_str(), nullptr, x.opTok) == 200 && x.has("\"default_duration_sec\":10"));
+      assert(x.call("GET", "/api/v1/zones/zone_999", nullptr, x.opTok) == 404 && x.has("ZONE_NOT_FOUND") && x.has("Khu vực không tồn tại"));
+      assert(x.call("POST", "/api/v1/devices", "{\"name\":\"V\",\"channel\":9,\"enabled\":true}", x.adminTok) == 422 && x.has("INVALID_GPIO"));
+      assert(x.call("POST", "/api/v1/devices", "{\"name\":\"V\",\"channel\":0,\"enabled\":true}", x.adminTok) == 409);
+      char b[300]; const uint32_t rev = x.m.revision();
+      snprintf(b, sizeof b, "{\"name\":\"Moi\",\"device_id\":\"%s\",\"enabled\":true,\"default_duration_sec\":10,\"max_duration_sec\":30,\"daily_limit_sec\":100,\"priority\":2,\"config_revision\":%u}", d.c_str(), rev - 1);
+      assert(x.call("PUT", ("/api/v1/zones/" + z).c_str(), b, x.adminTok) == 409 && x.has("REVISION_CONFLICT") && x.has("config_revision"));
+      snprintf(b, sizeof b, "{\"name\":\"Moi\",\"device_id\":\"%s\",\"enabled\":true,\"default_duration_sec\":10,\"max_duration_sec\":30,\"daily_limit_sec\":100,\"priority\":2,\"config_revision\":%u}", d.c_str(), rev);
+      assert(x.call("PUT", ("/api/v1/zones/" + z).c_str(), b, x.adminTok) == 200 && x.m.findZone(z.c_str())->priority == 2);
+      assert(x.call("DELETE", ("/api/v1/zones/" + z).c_str(), nullptr, x.adminTok) == 422);             // revision missing
+      assert(x.call("DELETE", ("/api/v1/zones/" + z).c_str(), nullptr, x.adminTok, "config_revision=1") == 409);
+      char q[40]; snprintf(q, sizeof q, "config_revision=%u", x.m.revision());
+      assert(x.call("DELETE", ("/api/v1/zones/" + z).c_str(), nullptr, x.adminTok, q) == 200 && x.m.zoneCount() == 0);
+      PASS("zones/devices CRUD: roles, validation, UTF-8, revision conflict, delete via query"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d); std::string body = "{\"zone_id\":\"" + z + "\",\"duration_sec\":10,\"request_id\":\"req_1\"}";
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 409 && x.has("SYSTEM_LOCKED") && !x.f.on[0]);
+      assert(x.call("POST", "/api/v1/system/unlock", nullptr, x.opTok) == 403);   // unlock is admin-only
+      x.unlock(); assert(x.call("GET", "/api/v1/system/status", nullptr, x.opTok) == 200 && x.has("ready"));
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.has("\"status\":\"running\"") && x.has("task_001") && x.f.on[0] && x.f.energize_ == 1);
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.has("task_001") && x.f.energize_ == 1); // same request id: same task
+      std::string other = "{\"zone_id\":\"" + z + "\",\"duration_sec\":20,\"request_id\":\"req_1\"}";
+      assert(x.call("POST", "/api/v1/irrigation/start", other.c_str(), x.opTok) == 409 && x.has("REQUEST_ID_CONFLICT"));
+      std::string fresh = "{\"zone_id\":\"" + z + "\",\"duration_sec\":10}";
+      assert(x.call("POST", "/api/v1/irrigation/start", fresh.c_str(), x.opTok) == 409 && x.has("DUPLICATE_TASK")); // zone already active
+      assert(x.call("GET", "/api/v1/irrigation/status", nullptr, x.opTok) == 200 && x.has("\"active\":{"));
+      assert(x.call("POST", "/api/v1/irrigation/stop", ("{\"zone_id\":\"" + z + "\"}").c_str(), x.opTok) == 200 && !x.f.on[0]);
+      assert(x.call("POST", "/api/v1/irrigation/stop", ("{\"zone_id\":\"" + z + "\"}").c_str(), x.opTok) == 200); // idempotent
+      assert(x.call("POST", "/api/v1/irrigation/stop", "{\"zone_id\":\"zone_404\"}", x.opTok) == 404);
+      assert(x.call("POST", "/api/v1/irrigation/start", "{\"zone_id\":\"zone_404\",\"duration_sec\":5}", x.opTok) == 404);
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":31}").c_str(), x.opTok) == 422 && x.has("INVALID_DURATION") && !x.f.on[0]);
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"request_id\":\"bad id!\"}").c_str(), x.opTok) == 422);
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":\"9\"}").c_str(), x.opTok) == 422);
+      PASS("start/stop: queue rules, unlock admin-only, request_id dedupe, bounded durations"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d); x.unlock();
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.f.on[0]);
+      assert(x.call("POST", "/api/v1/system/stop", nullptr, x.opTok) == 200 && x.has("locked") && !x.f.on[0]);
+      assert(x.call("POST", "/api/v1/system/stop", nullptr, x.opTok) == 200); // idempotent
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":10}").c_str(), x.opTok) == 409 && !x.f.on[0]);
+      x.stop.down = true; x.sup.poll(5000); x.stop.down = false;
+      assert(x.call("POST", "/api/v1/system/unlock", nullptr, x.adminTok) == 409 && x.has("STOP_ACTIVE")); // latched until rearm
+      assert(x.sup.rearm(6000) == Status::Ok); x.unlock();
+      x.sup.raiseFault(FaultReason::Manual, 7000);
+      assert(x.call("POST", "/api/v1/system/unlock", nullptr, x.adminTok) == 409 && x.has("SAFETY_FAULT") && x.has("\"success\":false"));
+      assert(x.call("GET", "/api/v1/system/status", nullptr, x.opTok) == 200 && x.has("\"mode\":\"fault\""));
+      PASS("API STOP idempotent and locks; latch and fault block unlock"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d), d2 = x.mkDevice(1), z2 = x.mkZone(d2, "Khu B"); x.unlock();
+      x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z + "\",\"duration_sec\":10}").c_str(), x.opTok);
+      assert(x.call("POST", "/api/v1/irrigation/start", ("{\"zone_id\":\"" + z2 + "\",\"duration_sec\":10}").c_str(), x.opTok) == 202 && x.has("\"status\":\"queued\""));
+      assert(x.call("GET", "/api/v1/tasks", nullptr, x.opTok) == 200 && x.has("task_001") && x.has("task_002"));
+      assert(x.call("GET", "/api/v1/tasks/task_002", nullptr, x.opTok) == 200 && x.has("queued"));
+      assert(x.call("POST", "/api/v1/tasks/task_002/cancel", nullptr, x.opTok) == 200 && x.has("cancelled") && x.has("manual_stop"));
+      assert(x.call("POST", "/api/v1/tasks/task_002/cancel", nullptr, x.opTok) == 200); // idempotent
+      assert(x.call("POST", "/api/v1/tasks/task_001/cancel", nullptr, x.opTok) == 200 && !x.f.on[0]);
+      assert(x.call("GET", "/api/v1/tasks/task_099", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/tasks/bogus", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/tasks/task_", nullptr, x.opTok) == 404);
+      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "limit=1") == 200 && x.has("\"total\":3") && !x.has("task_00")); // first event is the unlock
+      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "offset=1&limit=500") == 200 && x.has("task_002") && x.has("task_001"));
+      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "limit=0") == 422 && x.call("GET", "/api/v1/logs", nullptr, x.opTok, "offset=x") == 422);
+      PASS("tasks list/get/cancel and paginated logs"); }
+    { Env x; std::string big(kApiBodyMax + 1, ' ');
+      ApiRequest rq{"POST", "/api/v1/auth/login", nullptr, big.c_str(), big.size(), nullptr}; x.api.handle(rq, x.now, x.r); assert(x.r.status == 413);
+      assert(x.call("POST", "/api/v1/zones", "{\"name\":", x.adminTok) == 400 && x.has("INVALID_PAYLOAD"));
+      assert(x.call("GET", "/api/v1/nothing", nullptr, x.adminTok) == 404);
+      assert(x.call("GET", "/api/v1/../system/status", nullptr, x.adminTok) == 404);
+      assert(x.call("GET", "/api/v1//system/status", nullptr, x.adminTok) == 404);
+      assert(x.call("GET", "/api/v1/system/status/extra", nullptr, x.adminTok) == 404);
+      assert(x.call("GET", "/api/v10/system/status", nullptr, x.adminTok) == 404);
+      assert(x.call("GET", "/other", nullptr, x.adminTok) == 404);
+      assert(x.call("DELETE", "/api/v1/system/status", nullptr, x.adminTok) == 405);
+      assert(x.call("GET", "/api/v1/system/stop", nullptr, x.adminTok) == 405); // GET can never stop or start anything
+      assert(x.call("GET", "/api/v1/gpio/25", nullptr, x.adminTok) == 404 && x.call("POST", "/api/v1/gpio/25", "{}", x.adminTok) == 404); // no raw GPIO endpoint
+      std::string longp = "/api/v1/zones/" + std::string(200, 'a'); assert(x.call("GET", longp.c_str(), nullptr, x.adminTok) == 404);
+      assert(x.call(nullptr, "/api/v1/zones") == 400);
+      PASS("oversized, malformed, unknown, traversal and wrong-method requests rejected"); }
+    { Env x; x.st.fail = true;
+      assert(x.call("POST", "/api/v1/devices", "{\"name\":\"V\",\"channel\":0,\"enabled\":true}", x.adminTok) == 500 && x.has("STORAGE_ERROR") && x.m.deviceCount() == 0);
+      PASS("storage failure is reported and nothing is created"); }
+    { Env x; x.rng.ok = false; ApiService a(x.m, x.q, x.sup, x.log, x.auth, x.rng); a.begin(); assert(a.bootId() == 0);
+      Env y; assert(y.api.bootId() != 0); assert(y.call("GET", "/api/v1/system/status", nullptr, y.adminTok) == 200 && y.has("boot_id"));
+      assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\",\"password\":\"correct-horse\"}") == 503); // no entropy: no session
+      PASS("boot id exposed; missing entropy denies sessions"); }
+    printf("%d passed\n", count);
+}

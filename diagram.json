@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "author": "Garden OS",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-relay-module",
+      "id": "relay1",
+      "top": -60,
+      "left": 230,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-relay-module",
+      "id": "relay2",
+      "top": 60,
+      "left": 230,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": -70,
+      "left": 400,
+      "rotate": 90,
+      "attrs": {
+        "value": "330"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r2",
+      "top": 50,
+      "left": 400,
+      "rotate": 90,
+      "attrs": {
+        "value": "330"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led1",
+      "top": -130,
+      "left": 460,
+      "attrs": {
+        "color": "green",
+        "label": "Van A"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led2",
+      "top": -10,
+      "left": 460,
+      "attrs": {
+        "color": "blue",
+        "label": "Van B"
+      }
+    },
+    {
+      "type": "wokwi-logic-analyzer",
+      "id": "la",
+      "top": 130,
+      "left": -200,
+      "attrs": {}
+    }
+  ],
+  "connections": [
+    [
+      "esp:25",
+      "relay1:IN",
+      "green",
+      []
+    ],
+    [
+      "esp:26",
+      "relay2:IN",
+      "blue",
+      []
+    ],
+    [
+      "esp:5V",
+      "relay1:VCC",
+      "red",
+      []
+    ],
+    [
+      "esp:5V",
+      "relay2:VCC",
+      "red",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "relay1:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "relay2:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:5V",
+      "relay1:COM",
+      "orange",
+      []
+    ],
+    [
+      "esp:5V",
+      "relay2:COM",
+      "orange",
+      []
+    ],
+    [
+      "relay1:NO",
+      "r1:1",
+      "orange",
+      []
+    ],
+    [
+      "relay2:NO",
+      "r2:1",
+      "orange",
+      []
+    ],
+    [
+      "r1:2",
+      "led1:A",
+      "orange",
+      []
+    ],
+    [
+      "r2:2",
+      "led2:A",
+      "orange",
+      []
+    ],
+    [
+      "led1:C",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "led2:C",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "la:D0",
+      "esp:25",
+      "green",
+      []
+    ],
+    [
+      "la:D1",
+      "esp:26",
+      "blue",
+      []
+    ],
+    [
+      "la:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ]
+  ],
+  "dependencies": {}
+}

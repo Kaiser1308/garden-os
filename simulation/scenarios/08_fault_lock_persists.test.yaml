@@ -1,0 +1,51 @@
+name: '08 Durable fault lock survives reboot; needs explicit clearfault then unlock'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - wait-serial: 'CONFIG zones=2'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 30\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - write-serial: "fault\n"
+  - wait-serial: 'OK fault raised'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - write-serial: "unlock\n"
+  - wait-serial: 'SAFETY_FAULT'
+  - write-serial: "reboot\n"
+  - wait-serial: 'REBOOTING'
+  - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'CONFIG zones=2'
+  - write-serial: "unlock\n"
+  - wait-serial: 'SAFETY_FAULT'
+  - delay: 200ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "clearfault\n"
+  - wait-serial: 'OK fault cleared'
+  - write-serial: "status\n"
+  - wait-serial: 'LOCKED zone=-'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 5\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1

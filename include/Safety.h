@@ -1,0 +1,71 @@
+#pragma once
+// M4b: safety supervisor. Boot check, persistent fault lock, physical-STOP latch with explicit rearm,
+// loop-stall detection and hardware-watchdog feeding. Single-context, non-reentrant, never blocks, never writes GPIO
+// (it only calls TaskManager/engine, which stop outputs through the one driver).
+//
+// Honest limits: software cannot act while the CPU is hung - that needs the hardware watchdog + independent STOP
+// power cut (docs/HARDWARE.md). A stall is only *detected* after the loop resumes. GPIO state is a command, not
+// confirmation of valve position or flow.
+#include "Budget.h"
+#include "EventLog.h"
+#include "TaskQueue.h"
+namespace garden {
+
+constexpr uint32_t kLoopStallMs = 1000; // proposed: gap between polls while running that counts as a stall
+
+enum class FaultReason : uint8_t { None, BootCheck, LoopStall, StopAsserted, Manual, Storage };
+enum class SafetyMode : uint8_t { Locked, Ready, Fault };
+
+// Durable fault lock (M5: NVS). Empty = not locked. Corrupt/unreadable is treated as locked.
+class LockStore {
+public:
+    virtual ~LockStore() = default;
+    virtual LoadResult load(bool& locked) = 0;
+    virtual bool save(bool locked) = 0; // true only when durable
+};
+// Physical STOP input (unauthenticated, independent of the API). true = STOP asserted (or wire broken: fail closed).
+class StopInput {
+public:
+    virtual ~StopInput() = default;
+    virtual bool asserted() = 0;
+};
+class HardwareWatchdog {
+public:
+    virtual ~HardwareWatchdog() = default;
+    virtual void feed() = 0;
+};
+
+class SafetySupervisor {
+public:
+    SafetySupervisor(IrrigationEngine& engine, TaskManager& tasks, LockStore& lock, StopInput& stop, HardwareWatchdog& wdt,
+                     const DailyBudget* budget = nullptr)
+        : engine_(engine), tasks_(tasks), lock_(lock), stop_(stop), wdt_(wdt), budget_(budget) {}
+
+    void setLog(EventLog* log) { log_ = log; }
+    // Outputs OFF + locked first, then checks. Any failed check => Fault (stays locked). Never auto-unlocks.
+    void begin(uint32_t now);
+    // Call every loop pass, before TaskManager::tick. Detects stalls, latches STOP, feeds the watchdog when healthy.
+    void poll(uint32_t now);
+    // Explicit operator unlock. Refused while faulted, STOP asserted/latched, or boot checks failed.
+    Status unlock(uint32_t now);
+    // Releases the STOP latch once the physical input is released. Never unlocks; never resumes tasks.
+    Status rearm(uint32_t now);
+    // Explicit recovery after a Fault: needs STOP released; clears the durable lock only if the save succeeds.
+    Status clearFault(uint32_t now);
+    // Raise a fault from elsewhere (e.g. device error): outputs off, queue flushed, durable lock (best effort; still locked in RAM).
+    void raiseFault(FaultReason why, uint32_t now);
+
+    SafetyMode mode() const { return fault_ ? SafetyMode::Fault : (engine_.state() == State::Locked ? SafetyMode::Locked : SafetyMode::Ready); }
+    FaultReason faultReason() const { return reason_; }
+    bool stopLatched() const { return stopLatched_; }
+    uint32_t stalls() const { return stalls_; }
+private:
+    IrrigationEngine& engine_; TaskManager& tasks_; LockStore& lock_; StopInput& stop_; HardwareWatchdog& wdt_;
+    const DailyBudget* budget_;
+    bool fault_ = true;           // until begin() proves otherwise
+    FaultReason reason_ = FaultReason::BootCheck;
+    EventLog* log_ = nullptr;
+    bool stopLatched_ = false, haveLast_ = false, wasRunning_ = false;
+    uint32_t last_ = 0, stalls_ = 0;
+};
+}

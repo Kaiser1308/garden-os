@@ -1,0 +1,427 @@
+#include "Api.h"
+#include <stdio.h>
+namespace garden {
+
+// ---------------------------------------------------------------- Auth
+namespace {
+bool validUserName(const char* s) {
+    const size_t n = s ? strlen(s) : 0;
+    if (n == 0 || n > kUserNameMax) return false;
+    for (; *s; ++s) { const char c = *s; if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')) return false; }
+    return true;
+}
+bool validPassword(const char* s) {
+    const size_t n = s ? strlen(s) : 0;
+    if (n < kPasswordMin || n > kPasswordMax) return false;
+    for (; *s; ++s) if (static_cast<unsigned char>(*s) < 32 || *s == 127) return false;
+    return true;
+}
+bool ctEqual(const uint8_t* a, const uint8_t* b, size_t n) { uint8_t d = 0; for (size_t i = 0; i < n; ++i) d |= a[i] ^ b[i]; return d == 0; }
+bool ctEqualStr(const char* a, const char* b, size_t n) { return ctEqual(reinterpret_cast<const uint8_t*>(a), reinterpret_cast<const uint8_t*>(b), n); }
+}
+
+Status AuthService::addUser(const char* name, const char* password, Role role) {
+    if (!validUserName(name) || !validPassword(password) || role == Role::None) return Status::InvalidPayload;
+    for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
+    if (userCount_ >= kMaxUsers) return Status::LimitReached;
+    User& u = users_[userCount_];
+    memset(&u, 0, sizeof u);
+    strcpy(u.name, name); u.role = role;
+    if (!rng_.fill(u.salt, sizeof u.salt)) return Status::StorageError;
+    hasher_.hash(u.salt, password, u.hash);
+    ++userCount_;
+    return Status::Ok;
+}
+
+Status AuthService::login(const char* name, const char* password, uint32_t now, char (&token)[33], Role& role) {
+    if (locked_) {
+        if (now - lockedAt_ < kLoginLockMs) return Status::Busy;
+        locked_ = false; fails_ = 0;
+    }
+    // Always hash once (against a dummy salt for unknown users) so timing does not reveal which names exist.
+    const User* u = nullptr;
+    for (size_t i = 0; i < userCount_; ++i) if (name && strcmp(users_[i].name, name) == 0) u = &users_[i];
+    static const uint8_t kDummySalt[16] = {0};
+    uint8_t h[32];
+    hasher_.hash(u ? u->salt : kDummySalt, password ? password : "", h);
+    const bool ok = u && ctEqual(h, u->hash, 32);
+    if (!ok) {
+        if (++fails_ >= kLoginFailLimit) { locked_ = true; lockedAt_ = now; }
+        return Status::InvalidPayload;
+    }
+    fails_ = 0;
+    Session* slot = nullptr;
+    for (size_t i = 0; i < kMaxSessions; ++i) {
+        Session& s = sessions_[i];
+        if (s.used && now - s.lastMs >= kSessionIdleMs) s.used = false; // expired
+        if (!s.used && !slot) slot = &s;
+    }
+    if (!slot) return Status::LimitReached;                    // no eviction: an attacker must not kick a real operator out
+    uint8_t rnd[16];
+    if (!rng_.fill(rnd, sizeof rnd)) return Status::StorageError;
+    static const char* H = "0123456789abcdef";
+    for (size_t i = 0; i < 16; ++i) { slot->token[2 * i] = H[rnd[i] >> 4]; slot->token[2 * i + 1] = H[rnd[i] & 15]; }
+    slot->token[32] = 0; slot->used = true; slot->role = u->role; slot->lastMs = now;
+    memcpy(token, slot->token, 33); role = u->role;
+    return Status::Ok;
+}
+
+void AuthService::logout(const char* token) {
+    if (!token || strlen(token) != 32) return;
+    for (size_t i = 0; i < kMaxSessions; ++i) if (sessions_[i].used && ctEqualStr(sessions_[i].token, token, 32)) sessions_[i].used = false;
+}
+
+Role AuthService::check(const char* token, uint32_t now) {
+    if (!token || strlen(token) != 32) return Role::None;
+    Role found = Role::None;
+    for (size_t i = 0; i < kMaxSessions; ++i) {
+        Session& s = sessions_[i];
+        if (!s.used) continue;
+        if (now - s.lastMs >= kSessionIdleMs) { s.used = false; continue; }
+        if (ctEqualStr(s.token, token, 32)) { s.lastMs = now; found = s.role; }
+    }
+    return found;
+}
+
+// ---------------------------------------------------------------- API
+struct ApiService::Ctx {
+    const ApiRequest& req; uint32_t now; ApiResponse& out;
+    Role role; JsonObject body; bool haveBody;
+    const char* seg[4]; size_t nseg;     // path segments after /api/v1
+    char pathBuf[96];
+};
+
+namespace {
+struct ErrInfo { int http; const char* code; const char* msg; };
+ErrInfo mapStatus(Status s) {
+    switch (s) {
+        case Status::InvalidPayload: return {422, "INVALID_PAYLOAD", "Dữ liệu không hợp lệ"};
+        case Status::InvalidChannel: return {422, "INVALID_GPIO", "Kênh phần cứng không được hỗ trợ"};
+        case Status::InvalidDuration: return {422, "INVALID_DURATION", "Thời lượng không hợp lệ"};
+        case Status::DeviceNotFound: return {404, "DEVICE_NOT_FOUND", "Thiết bị không tồn tại"};
+        case Status::ZoneNotFound: return {404, "ZONE_NOT_FOUND", "Khu vực không tồn tại"};
+        case Status::TaskNotFound: return {404, "TASK_NOT_FOUND", "Tác vụ không tồn tại"};
+        case Status::ScheduleNotFound: return {404, "NOT_FOUND", "Không tìm thấy"};
+        case Status::DeviceInUse: return {409, "DEVICE_IN_USE", "Thiết bị đang được dùng"};
+        case Status::ChannelInUse: return {409, "CHANNEL_IN_USE", "Kênh đã được dùng"};
+        case Status::DeviceBound: return {409, "DEVICE_IN_USE", "Thiết bị đang gắn với khu vực"};
+        case Status::DeviceDisabled: return {409, "DEVICE_DISABLED", "Thiết bị đang tắt"};
+        case Status::ZoneDisabled: return {409, "ZONE_DISABLED", "Khu vực đang tắt"};
+        case Status::LimitReached: return {409, "LIMIT_REACHED", "Đã đạt giới hạn"};
+        case Status::RevisionConflict: return {409, "REVISION_CONFLICT", "Cấu hình đã thay đổi, hãy tải lại"};
+        case Status::StorageError: return {500, "STORAGE_ERROR", "Lỗi lưu trữ"};
+        case Status::IdExhausted: return {503, "STORAGE_ERROR", "Không thể cấp mã mới"};
+        case Status::SystemLocked: return {409, "SYSTEM_LOCKED", "Hệ thống đang khóa"};
+        case Status::Busy: return {409, "BUSY", "Hệ thống đang bận"};
+        case Status::DuplicateTask: return {409, "DUPLICATE_TASK", "Khu vực đã có tác vụ đang chạy hoặc chờ"};
+        case Status::QueueFull: return {409, "QUEUE_FULL", "Hàng đợi đầy"};
+        case Status::ClockInvalid: return {409, "CLOCK_INVALID", "Đồng hồ chưa hợp lệ"};
+        case Status::Paused: return {409, "PAUSED", "Lịch tự động đang tạm dừng"};
+        case Status::DailyLimitExceeded: return {409, "DAILY_LIMIT_EXCEEDED", "Đã vượt giới hạn tưới trong ngày"};
+        case Status::MidnightGuard: return {409, "CLOCK_INVALID", "Quá gần nửa đêm, không thể bắt đầu"};
+        case Status::SafetyFault: return {409, "SAFETY_FAULT", "Hệ thống đang ở trạng thái lỗi an toàn"};
+        case Status::StopActive: return {409, "STOP_ACTIVE", "Nút dừng khẩn đang được nhấn hoặc chưa nhả"};
+        default: return {500, "INTERNAL", "Lỗi nội bộ"};
+    }
+}
+void failRaw(ApiResponse& o, int http, const char* code, const char* msg) {
+    o.status = http;
+    JsonOut w(o.body, sizeof o.body);
+    w.raw("{\"success\":false,\"data\":null,\"error\":"); w.beginObj(); w.kv("code", code); w.kv("message", msg); w.endObj(); w.raw("}");
+}
+void fail(ApiResponse& o, Status s) { const ErrInfo e = mapStatus(s); failRaw(o, e.http, e.code, e.msg); }
+const char* taskStatusName(TaskStatus s) {
+    switch (s) { case TaskStatus::Queued: return "queued"; case TaskStatus::Running: return "running"; case TaskStatus::Completed: return "completed";
+    case TaskStatus::Cancelled: return "cancelled"; case TaskStatus::Expired: return "expired"; default: return "failed"; }
+}
+const char* reasonName(StopReason r) {
+    switch (r) { case StopReason::DurationReached: return "duration_reached"; case StopReason::ManualStop: return "manual_stop";
+    case StopReason::EmergencyStop: return "emergency_stop"; case StopReason::ZoneDisabled: return "zone_disabled";
+    case StopReason::ConfigChanged: return "config_changed"; case StopReason::QueueTimeout: return "queue_timeout";
+    case StopReason::Paused: return "paused"; case StopReason::ValidationFailed: return "validation_failed";
+    case StopReason::DailyLimitReached: return "daily_limit_reached"; case StopReason::StorageFault: return "storage_fault";
+    case StopReason::ClockInvalid: return "clock_invalid"; default: return "none"; }
+}
+const char* modeName(SafetyMode m) { return m == SafetyMode::Ready ? "ready" : m == SafetyMode::Fault ? "fault" : "locked"; }
+void taskJson(JsonOut& w, const Task& t) {
+    char id[kIdLen]; TaskManager::formatId(t.id, id);
+    w.beginObj(); w.kv("task_id", id); w.kv("zone_id", t.zoneId); w.kv("source", t.source == TaskSource::Manual ? "manual" : "scheduled");
+    w.kv("status", taskStatusName(t.status)); w.kv("duration_sec", t.durationSec);
+    if (t.reason != StopReason::None) w.kv("stop_reason", reasonName(t.reason));
+    w.endObj();
+}
+void zoneJson(JsonOut& w, const ZoneConfig& z) {
+    w.beginObj(); w.kv("id", z.id); w.kv("name", z.name); w.kv("description", z.description); w.kv("icon", z.icon);
+    w.kv("device_id", z.deviceId); w.kvBool("enabled", z.enabled); w.kv("default_duration_sec", z.defaultSec);
+    w.kv("max_duration_sec", z.maxSec); w.kv("daily_limit_sec", z.dailyLimitSec); w.kv("priority", z.priority); w.endObj();
+}
+void deviceJson(JsonOut& w, const DeviceConfig& d) {
+    w.beginObj(); w.kv("id", d.id); w.kv("name", d.name); w.kv("channel", d.channel); w.kvBool("enabled", d.enabled); w.endObj();
+}
+bool parseTaskId(const char* s, uint32_t& out) {
+    if (strncmp(s, "task_", 5) != 0 || !s[5]) return false;
+    uint32_t v = 0; for (const char* p = s + 5; *p; ++p) { if (*p < '0' || *p > '9' || v > 99999) return false; v = v * 10 + static_cast<uint32_t>(*p - '0'); }
+    return v > 0 && (out = v, true);
+}
+bool queryUint(const char* q, const char* key, uint32_t& out) { // exact key match; digits only
+    if (!q) return false;
+    const size_t kl = strlen(key);
+    for (const char* p = q; *p;) {
+        if (strncmp(p, key, kl) == 0 && p[kl] == '=') {
+            const char* v = p + kl + 1; uint64_t n = 0; if (!*v || *v == '&') return false;
+            for (; *v && *v != '&'; ++v) { if (*v < '0' || *v > '9') return false; n = n * 10 + static_cast<uint64_t>(*v - '0'); if (n > 0xFFFFFFFFull) return false; }
+            out = static_cast<uint32_t>(n); return true;
+        }
+        while (*p && *p != '&') ++p;
+        if (*p == '&') ++p;
+    }
+    return false;
+}
+const JsonField* fld(const JsonObject& o, const char* k, JsonType t) { const JsonField* f = o.get(k); return f && f->type == t ? f : nullptr; }
+uint32_t fnv(uint32_t h, const char* s) { for (; *s; ++s) { h ^= static_cast<unsigned char>(*s); h *= 16777619u; } return h; }
+}
+
+void ApiService::begin() {
+    uint8_t b[4] = {0, 0, 0, 0};
+    if (!rng_.fill(b, sizeof b)) bootId_ = 0;   // 0 = unknown; clients must treat it as "do not replay"
+    else bootId_ = b[0] | (b[1] << 8) | (b[2] << 16) | (static_cast<uint32_t>(b[3]) << 24);
+}
+
+void ApiService::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
+    out.status = 500; out.body[0] = 0;
+    if (!req.method || !req.path) { failRaw(out, 400, "INVALID_PAYLOAD", "Yêu cầu không hợp lệ"); return; }
+    if (req.bodyLen > kApiBodyMax) { failRaw(out, 413, "PAYLOAD_TOO_LARGE", "Nội dung quá lớn"); return; }
+    static const char kBase[] = "/api/v1";
+    if (strncmp(req.path, kBase, sizeof kBase - 1) != 0 || (req.path[7] != '/' && req.path[7] != 0)) { failRaw(out, 404, "NOT_FOUND", "Không tìm thấy"); return; }
+    Ctx c{req, now, out, Role::None, JsonObject(), false, {nullptr}, 0, {0}};
+    const size_t pl = strlen(req.path + 7);
+    if (pl >= sizeof c.pathBuf) { failRaw(out, 404, "NOT_FOUND", "Không tìm thấy"); return; }
+    memcpy(c.pathBuf, req.path + 7, pl + 1);
+    for (char* p = c.pathBuf; *p;) {   // split on '/', reject empty segments
+        if (*p != '/') { failRaw(out, 404, "NOT_FOUND", "Không tìm thấy"); return; }
+        *p++ = 0;
+        if (!*p || *p == '/') { failRaw(out, 404, "NOT_FOUND", "Không tìm thấy"); return; }
+        if (c.nseg >= 4) { failRaw(out, 404, "NOT_FOUND", "Không tìm thấy"); return; }
+        c.seg[c.nseg++] = p;
+        while (*p && *p != '/') ++p;
+    }
+    const bool isLogin = c.nseg == 2 && !strcmp(c.seg[0], "auth") && !strcmp(c.seg[1], "login") && !strcmp(req.method, "POST");
+    if (!isLogin) {
+        c.role = auth_.check(req.token, now);
+        if (c.role == Role::None) { failRaw(out, 401, "UNAUTHORIZED", "Cần đăng nhập"); return; }
+    }
+    if (req.body && req.bodyLen) {
+        if (!c.body.parse(req.body, req.bodyLen)) { failRaw(out, 400, "INVALID_PAYLOAD", "JSON không hợp lệ"); return; }
+        c.haveBody = true;
+    }
+    route(c);
+}
+
+void ApiService::route(Ctx& c) {
+    ApiResponse& o = c.out; const char* m = c.req.method; const size_t n = c.nseg; const char* const* s = c.seg;
+    const bool GET = !strcmp(m, "GET"), POST = !strcmp(m, "POST"), PUT = !strcmp(m, "PUT"), DEL = !strcmp(m, "DELETE");
+    auto needAdmin = [&]() { if (c.role != Role::Admin) { failRaw(o, 403, "FORBIDDEN", "Không đủ quyền"); return true; } return false; };
+    auto done = [&](JsonOut& w, int http) { // closes the envelope; overflow => 500
+        w.raw(",\"error\":null}");
+        if (w.overflowed()) failRaw(o, 500, "INTERNAL", "Phản hồi quá lớn"); else o.status = http;
+    };
+    auto begin = [&](JsonOut& w) { w.raw("{\"success\":true,\"data\":"); };
+    auto notFound = [&]() { failRaw(o, 404, "NOT_FOUND", "Không tìm thấy"); };
+    auto badMethod = [&]() { failRaw(o, 405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ"); };
+    char dummy[kIdLen];
+    (void)dummy;
+
+    if (n == 0) { notFound(); return; }
+
+    // ---- auth
+    if (!strcmp(s[0], "auth") && n == 2) {
+        if (!strcmp(s[1], "login")) {
+            if (!POST) { badMethod(); return; }
+            const JsonField* u = fld(c.body, "username", JsonType::String); const JsonField* p = fld(c.body, "password", JsonType::String);
+            if (!c.haveBody || !u || !p) { fail(o, Status::InvalidPayload); return; }
+            char tok[33]; Role r;
+            const Status st = auth_.login(u->str, p->str, c.now, tok, r);
+            if (st == Status::Busy) { failRaw(o, 429, "RATE_LIMITED", "Thử lại sau"); return; }
+            if (st == Status::InvalidPayload) { failRaw(o, 401, "UNAUTHORIZED", "Sai tên đăng nhập hoặc mật khẩu"); return; }
+            if (st != Status::Ok) { failRaw(o, 503, "UNAVAILABLE", "Không thể tạo phiên"); return; }
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("token", tok); w.kv("role", r == Role::Admin ? "admin" : "operator");
+            w.kv("expires_in_sec", kSessionIdleMs / 1000); w.endObj(); done(w, 200); return;
+        }
+        if (!strcmp(s[1], "logout")) { if (!POST) { badMethod(); return; } auth_.logout(c.req.token); JsonOut w(o.body, sizeof o.body); begin(w); w.raw("{}"); done(w, 200); return; }
+        if (!strcmp(s[1], "session")) {
+            if (!GET) { badMethod(); return; }
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("role", c.role == Role::Admin ? "admin" : "operator"); w.endObj(); done(w, 200); return;
+        }
+        notFound(); return;
+    }
+
+    // ---- system
+    if (!strcmp(s[0], "system") && n == 2) {
+        if (!strcmp(s[1], "status")) {
+            if (!GET) { badMethod(); return; }
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj();
+            w.kv("boot_id", bootId_); w.kv("mode", modeName(safety_.mode())); w.kvBool("paused", tasks_.automationPaused());
+            w.kvBool("stop_latched", safety_.stopLatched()); w.kv("config_revision", cfg_.revision()); w.kv("queued", static_cast<uint32_t>(tasks_.queuedCount()));
+            w.key("active_task"); if (tasks_.running()) taskJson(w, *tasks_.running()); else w.null();
+            w.endObj(); done(w, 200); return;
+        }
+        if (!strcmp(s[1], "stop")) { // idempotent; any authenticated role
+            if (!POST) { badMethod(); return; }
+            tasks_.emergencyStop(c.now);
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("mode", modeName(safety_.mode())); w.endObj(); done(w, 200); return;
+        }
+        if (!strcmp(s[1], "unlock")) { // Admin only (proposed); never resumes old tasks
+            if (!POST) { badMethod(); return; }
+            if (needAdmin()) return;
+            const Status st = safety_.unlock(c.now); if (st != Status::Ok) { fail(o, st); return; }
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("mode", modeName(safety_.mode())); w.endObj(); done(w, 200); return;
+        }
+        if (!strcmp(s[1], "pause") || !strcmp(s[1], "resume")) {
+            if (!POST) { badMethod(); return; }
+            tasks_.setAutomationPaused(!strcmp(s[1], "pause"), c.now);
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kvBool("paused", tasks_.automationPaused()); w.endObj(); done(w, 200); return;
+        }
+        notFound(); return;
+    }
+
+    // ---- zones / devices (admin writes; any role reads)
+    const bool isZone = !strcmp(s[0], "zones"), isDev = !strcmp(s[0], "devices");
+    if ((isZone || isDev) && n <= 2) {
+        if (n == 1 && GET) {
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.key(isZone ? "zones" : "devices"); w.beginArr();
+            if (isZone) for (size_t i = 0; i < cfg_.zoneCount(); ++i) zoneJson(w, *cfg_.zoneAt(i));
+            else for (size_t i = 0; i < cfg_.deviceCount(); ++i) deviceJson(w, *cfg_.deviceAt(i));
+            w.endArr(); w.kv("config_revision", cfg_.revision()); w.endObj(); done(w, 200); return;
+        }
+        if (n == 2 && GET) {
+            JsonOut w(o.body, sizeof o.body);
+            if (isZone) { const ZoneConfig* z = cfg_.findZone(s[1]); if (!z) { fail(o, Status::ZoneNotFound); return; } begin(w); zoneJson(w, *z); }
+            else { const DeviceConfig* d = cfg_.findDevice(s[1]); if (!d) { fail(o, Status::DeviceNotFound); return; } begin(w); deviceJson(w, *d); }
+            done(w, 200); return;
+        }
+        if (!(n == 1 && POST) && !(n == 2 && (PUT || DEL))) { badMethod(); return; }
+        if (needAdmin()) return;
+        uint32_t rev = 0;
+        if (n == 2) { // update/delete need the caller's revision: body for PUT, query ?config_revision=N for DELETE
+            if (PUT) { const JsonField* f = fld(c.body, "config_revision", JsonType::Number); if (!f) { fail(o, Status::InvalidPayload); return; } rev = f->num; }
+            else if (!queryUint(c.req.query, "config_revision", rev)) { fail(o, Status::InvalidPayload); return; }
+        }
+        Status st; char id[kIdLen] = {0};
+        if (DEL) st = isZone ? cfg_.deleteZone(s[1], rev) : cfg_.deleteDevice(s[1], rev);
+        else {
+            if (!c.haveBody) { fail(o, Status::InvalidPayload); return; }
+            const JsonField* name = fld(c.body, "name", JsonType::String); const JsonField* en = fld(c.body, "enabled", JsonType::Bool);
+            if (!name || !en) { fail(o, Status::InvalidPayload); return; }
+            if (isDev) {
+                const JsonField* ch = fld(c.body, "channel", JsonType::Number);
+                if (!ch || ch->num > 255) { fail(o, Status::InvalidPayload); return; }
+                DeviceInput in{name->str, static_cast<uint8_t>(ch->num), en->b};
+                st = POST ? cfg_.createDevice(in, id) : cfg_.updateDevice(s[1], in, rev);
+            } else {
+                const JsonField* dv = fld(c.body, "device_id", JsonType::String); const JsonField* d = fld(c.body, "default_duration_sec", JsonType::Number);
+                const JsonField* mx = fld(c.body, "max_duration_sec", JsonType::Number); const JsonField* dl = fld(c.body, "daily_limit_sec", JsonType::Number);
+                const JsonField* pr = fld(c.body, "priority", JsonType::Number); const JsonField* ds = fld(c.body, "description", JsonType::String); const JsonField* ic = fld(c.body, "icon", JsonType::String);
+                if (!dv || !d || !mx || !dl || !pr || pr->num > 255) { fail(o, Status::InvalidPayload); return; }
+                ZoneInput in{name->str, ds ? ds->str : "", ic ? ic->str : "", dv->str, en->b, d->num, mx->num, dl->num, static_cast<uint8_t>(pr->num)};
+                st = POST ? cfg_.createZone(in, id) : cfg_.updateZone(s[1], in, rev);
+            }
+        }
+        if (st != Status::Ok) {
+            if (st == Status::RevisionConflict) { // include the current revision so the client can reload
+                JsonOut w(o.body, sizeof o.body); w.raw("{\"success\":false,\"data\":"); w.beginObj(); w.kv("config_revision", cfg_.revision()); w.endObj();
+                w.raw(",\"error\":"); w.beginObj(); w.kv("code", "REVISION_CONFLICT"); w.kv("message", "Cấu hình đã thay đổi, hãy tải lại"); w.endObj(); w.raw("}"); o.status = 409; return;
+            }
+            fail(o, st); return;
+        }
+        JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj();
+        if (POST) w.kv("id", id); else if (PUT) w.kv("id", s[1]);
+        w.kv("config_revision", cfg_.revision()); w.endObj(); done(w, POST ? 201 : 200); return;
+    }
+
+    // ---- irrigation
+    if (!strcmp(s[0], "irrigation") && n == 2) {
+        if (!strcmp(s[1], "status")) {
+            if (!GET) { badMethod(); return; }
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("mode", modeName(safety_.mode()));
+            w.key("active"); if (tasks_.running()) taskJson(w, *tasks_.running()); else w.null();
+            w.key("queue"); w.beginArr(); for (size_t i = 0; i < tasks_.queuedCount(); ++i) taskJson(w, *tasks_.queuedAt(i)); w.endArr();
+            w.endObj(); done(w, 200); return;
+        }
+        if (!strcmp(s[1], "start")) {
+            if (!POST) { badMethod(); return; }
+            const JsonField* z = fld(c.body, "zone_id", JsonType::String); const JsonField* d = c.haveBody ? c.body.get("duration_sec") : nullptr;
+            const JsonField* rq = c.haveBody ? c.body.get("request_id") : nullptr;
+            if (!c.haveBody || !z || (d && d->type != JsonType::Number) || (rq && rq->type != JsonType::String)) { fail(o, Status::InvalidPayload); return; }
+            const uint32_t dur = d ? d->num : 0;
+            if (rq) { // request_id: 1..23 of [A-Za-z0-9_-]
+                const size_t L = strlen(rq->str); bool ok = L >= 1 && L <= 23;
+                for (const char* p = rq->str; ok && *p; ++p) ok = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '-';
+                if (!ok) { fail(o, Status::InvalidPayload); return; }
+            }
+            uint32_t h = fnv(2166136261u, z->str); h = (h ^ dur) * 16777619u;
+            if (rq) for (size_t i = 0; i < kDedupeSlots; ++i) if (dedupe_[i].used && !strcmp(dedupe_[i].reqId, rq->str)) {
+                if (dedupe_[i].hash != h) { failRaw(o, 409, "REQUEST_ID_CONFLICT", "Mã yêu cầu đã dùng với nội dung khác"); return; }
+                const Task* t = tasks_.find(dedupe_[i].taskId); // same request, same answer; no new task, no new energize
+                if (t) { JsonOut w(o.body, sizeof o.body); begin(w); taskJson(w, *t); done(w, 202); return; }
+            }
+            uint32_t taskId;
+            const Status st = tasks_.enqueue(z->str, dur, TaskSource::Manual, c.now, taskId);
+            if (st != Status::Ok) { fail(o, st); return; }
+            if (rq) { Dedupe& dd = dedupe_[dedupeNext_]; dedupeNext_ = (dedupeNext_ + 1) % kDedupeSlots; dd.used = true; strcpy(dd.reqId, rq->str); dd.hash = h; dd.taskId = taskId; }
+            const Task* t = tasks_.find(taskId);
+            JsonOut w(o.body, sizeof o.body); begin(w); taskJson(w, *t); done(w, 202); return; // 202 = accepted, not "water is flowing"
+        }
+        if (!strcmp(s[1], "stop")) { // idempotent
+            if (!POST) { badMethod(); return; }
+            const JsonField* z = fld(c.body, "zone_id", JsonType::String);
+            if (!c.haveBody || !z) { fail(o, Status::InvalidPayload); return; }
+            if (!cfg_.findZone(z->str)) { fail(o, Status::ZoneNotFound); return; }
+            tasks_.stopZone(z->str, c.now);
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("zone_id", z->str); w.endObj(); done(w, 200); return;
+        }
+        notFound(); return;
+    }
+
+    // ---- tasks
+    if (!strcmp(s[0], "tasks") && (n == 1 || n == 2 || n == 3)) {
+        if (n == 1) {
+            if (!GET) { badMethod(); return; }
+            JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.key("tasks"); w.beginArr();
+            if (tasks_.running()) taskJson(w, *tasks_.running());
+            for (size_t i = 0; i < tasks_.queuedCount(); ++i) taskJson(w, *tasks_.queuedAt(i));
+            w.endArr(); w.endObj(); done(w, 200); return;
+        }
+        uint32_t id; if (!parseTaskId(s[1], id)) { fail(o, Status::TaskNotFound); return; }
+        if (n == 2) {
+            if (!GET) { badMethod(); return; }
+            const Task* t = tasks_.find(id); if (!t) { fail(o, Status::TaskNotFound); return; }
+            JsonOut w(o.body, sizeof o.body); begin(w); taskJson(w, *t); done(w, 200); return;
+        }
+        if (!strcmp(s[2], "cancel")) {
+            if (!POST) { badMethod(); return; }
+            const Task* t = tasks_.find(id); if (!t) { fail(o, Status::TaskNotFound); return; }
+            if (t->status == TaskStatus::Queued || t->status == TaskStatus::Running) { const Status st = tasks_.cancelTask(id, c.now); if (st != Status::Ok) { fail(o, st); return; } } // finished tasks: idempotent
+            t = tasks_.find(id);
+            JsonOut w(o.body, sizeof o.body); begin(w); taskJson(w, *t); done(w, 200); return;
+        }
+        notFound(); return;
+    }
+
+    // ---- logs (paginated, oldest first)
+    if (!strcmp(s[0], "logs") && n == 1) {
+        if (!GET) { badMethod(); return; }
+        uint32_t off = 0, lim = kLogPageMax;
+        if (c.req.query && strstr(c.req.query, "offset=") && !queryUint(c.req.query, "offset", off)) { fail(o, Status::InvalidPayload); return; }
+        if (c.req.query && strstr(c.req.query, "limit=") && (!queryUint(c.req.query, "limit", lim) || lim == 0)) { fail(o, Status::InvalidPayload); return; }
+        if (lim > kLogPageMax) lim = kLogPageMax;
+        const Event* pg[kLogPageMax]; const size_t got = log_.page(off, lim, pg);
+        JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("total", static_cast<uint32_t>(log_.size())); w.key("events"); w.beginArr();
+        for (size_t i = 0; i < got; ++i) {
+            w.beginObj(); w.kv("seq", pg[i]->seq); w.kv("uptime_ms", pg[i]->tsMs); w.kv("type", static_cast<uint32_t>(pg[i]->type));
+            w.kv("status", pg[i]->status); w.kv("reason", pg[i]->reason); w.kv("subject", pg[i]->subject); w.endObj();
+        }
+        w.endArr(); w.endObj(); done(w, 200); return;
+    }
+    notFound();
+}
+}

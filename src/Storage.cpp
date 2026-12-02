@@ -1,0 +1,75 @@
+#include "Storage.h"
+namespace garden {
+
+uint32_t crc32(const uint8_t* d, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; ++i) { c ^= d[i]; for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); }
+    return ~c;
+}
+
+namespace {
+constexpr size_t kHdr = 4 + 2 + 2 + 4 + 4; // magic, version, len, generation, crc
+void put32(uint8_t* p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+uint32_t get32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24); }
+}
+
+RedundantRecord::Slot RedundantRecord::inspect(const char* key, uint8_t* out, size_t cap) {
+    Slot s{false, false, 0, 0};
+    static uint8_t buf[kHdr + kMaxRecordPayload]; // shared scratch: single-context, non-reentrant (keeps task stack small)
+    size_t n = 0;
+    if (!store_.read(key, buf, sizeof buf, n)) return s;
+    s.exists = true;
+    if (n < kHdr || get32(buf) != magic_) return s;
+    const uint16_t ver = buf[4] | (buf[5] << 8), len = buf[6] | (buf[7] << 8);
+    if (ver != kRecordVersion || len > kMaxRecordPayload || kHdr + len != n) return s;
+    if (crc32(buf + kHdr, len) != get32(buf + 12)) return s;
+    if (len > cap) return s;
+    memcpy(out, buf + kHdr, len);
+    s.valid = true; s.gen = get32(buf + 8); s.len = len;
+    return s;
+}
+
+LoadResult RedundantRecord::load(uint8_t* out, size_t cap, size_t& len) {
+    static uint8_t tmp[kMaxRecordPayload], ta[kMaxRecordPayload];
+    const Slot a = inspect(keyA_, tmp, sizeof tmp);
+    memcpy(ta, tmp, sizeof tmp);
+    const Slot b = inspect(keyB_, tmp, sizeof tmp);
+    scanned_ = true; newest_ = -1; gen_ = 0;
+    if (!a.exists && !b.exists) return LoadResult::Empty;
+    if (!a.valid && !b.valid) return LoadResult::Corrupt;
+    const bool useA = a.valid && (!b.valid || a.gen >= b.gen);
+    const uint8_t* src = useA ? ta : tmp; const Slot& s = useA ? a : b;
+    if (s.len > cap) return LoadResult::Corrupt;
+    memcpy(out, src, s.len); len = s.len; newest_ = useA ? 0 : 1; gen_ = s.gen;
+    return LoadResult::Ok;
+}
+
+bool RedundantRecord::save(const uint8_t* data, size_t len) {
+    if (len > kMaxRecordPayload) return false;
+    if (!scanned_) { // learn the newest slot first so we never overwrite it
+        static uint8_t tmp[kMaxRecordPayload]; size_t n; load(tmp, sizeof tmp, n);
+    }
+    if (gen_ == UINT32_MAX) return false;
+    static uint8_t buf[kHdr + kMaxRecordPayload];
+    put32(buf, magic_); buf[4] = kRecordVersion; buf[5] = kRecordVersion >> 8; buf[6] = len; buf[7] = len >> 8;
+    put32(buf + 8, gen_ + 1); put32(buf + 12, crc32(data, len));
+    memcpy(buf + kHdr, data, len);
+    const int target = newest_ == 0 ? 1 : 0;           // the older (or empty) slot
+    if (!store_.write(target == 0 ? keyA_ : keyB_, buf, kHdr + len)) {
+        scanned_ = false;                              // state of target unknown: rescan before next save
+        return false;
+    }
+    newest_ = target; ++gen_;
+    return true;
+}
+
+bool DurableIdAllocator::next(IdKind kind, uint32_t& out) {
+    if (!ok_) return false;
+    const int i = kind == IdKind::Device ? 0 : 1;
+    if (c_.v[i] >= 999999u) return false;
+    Counters n = c_; ++n.v[i];
+    if (!obj_.save(n)) return false;   // not durable => no ID handed out
+    c_ = n; out = n.v[i];
+    return true;
+}
+}

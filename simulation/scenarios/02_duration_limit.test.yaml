@@ -1,0 +1,48 @@
+name: '02 Duration limit: invalid values refused, deadline closes valve'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 61\n"
+  - wait-serial: 'INVALID_DURATION'
+  - write-serial: "a 0\n"
+  - wait-serial: 'INVALID_DURATION'
+  - write-serial: "b x\n"
+  - wait-serial: 'INVALID_DURATION'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "a 5\n"
+  - wait-serial: 'OK'
+  - delay: 200ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - delay: 4000ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - delay: 1500ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "status\n"
+  - wait-serial: 'IDLE zone=-'

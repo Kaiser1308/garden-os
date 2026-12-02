@@ -1,0 +1,52 @@
+name: '04 Only one valve open at a time'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 10\n"
+  - wait-serial: 'OK'
+  - delay: 200ms
+  - write-serial: "b 5\n"
+  - wait-serial: 'BUSY'
+  - delay: 200ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "a 5\n"
+  - wait-serial: 'BUSY'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "stop\n"
+  - wait-serial: 'OK stopped'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "b 5\n"
+  - wait-serial: 'OK'
+  - delay: 200ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 1

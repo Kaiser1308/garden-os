@@ -1,0 +1,28 @@
+name: '03 Hard cap: 60 s session closes by itself'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "b 60\n"
+  - wait-serial: 'OK'
+  - delay: 500ms
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 1
+  - delay: 58000ms
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 1
+  - delay: 2500ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0

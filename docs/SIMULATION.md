@@ -1,0 +1,74 @@
+# Virtual Hardware Lab (Velxio, QEMU ESP32)
+
+**Phạm vi:** mô phỏng ESP32 + 2 relay + 2 LED đại diện van. Đây là *kết quả mô phỏng*, KHÔNG phải kiểm thử phần cứng thật, không chứng minh an toàn điện hay lưu lượng nước. Firmware vẫn là LED-only (guard `GARDEN_LED_PROTOTYPE` giữ nguyên). Velxio/QEMU không mô phỏng đúng: thời gian đóng/mở cơ học của relay, sụt áp, cuộn van, nhiễu, trạng thái chân khi brown-out/reset ngoài ROM, tải HTTP/Wi-Fi.
+
+## Ba loại kết quả (luôn báo riêng)
+| Loại | Lệnh | Chứng minh được | Không chứng minh |
+|---|---|---|---|
+| Host unit test | `sh tests/run.sh` | logic engine/config | GPIO, Serial, toolchain |
+| ESP32 build | `pio run` | biên dịch/liên kết | chạy đúng |
+| Simulation | `sh simulation/run.sh` | hành vi chân/Serial trên ESP32 ảo | phần cứng, điện, thủy lực |
+| Hardware/LED bench | thủ công, cần chủ sở hữu | — | (chưa thực hiện) |
+
+## Công cụ
+- **Velxio** tự host (mã nguồn mở, AGPLv3), chạy bằng Docker: `docker run -d --name velxio -p 3080:80 -v velxio-data:/app/data ghcr.io/davidmonterocrespo24/velxio:master`. Lần đầu container tải các core board (vài phút); sau đó chạy offline, **không cần tài khoản, token hay quota**. Dừng: `docker stop velxio`.
+- Node >= 22 (WebSocket tích hợp sẵn), PlatformIO Core (`pipx install platformio`), Docker.
+- Velxio chạy QEMU ESP32 phía backend; runner nói chuyện qua WebSocket `/api/simulation/ws/{id}`: gửi `start_esp32`/`esp32_serial_input`, nhận `serial_output`/`gpio_change`/`system`.
+
+## Tệp
+- `simulation/run.sh`: `pio run` → khởi động container nếu cần → `simulation/velxio/compile.mjs` → `simulation/velxio/run.mjs`. Thiếu Docker/Node hoặc container không lên thì báo **BLOCKED** (exit 2), không bao giờ báo PASS giả.
+- `simulation/velxio/compile.mjs`: biên dịch **cùng mã nguồn** bằng toolchain của Velxio (arduino-esp32 3.3.x, IDF 5.5) qua `/api/compile/`; trải phẳng `src/*.cpp` + `include/*.h`, `src/main.cpp` thành `.ino`, `-DGARDEN_LED_PROTOTYPE=1` thành `#define` (guard `#error` giữ nguyên).
+- `simulation/velxio/run.mjs`: chạy lại `simulation/scenarios/*.test.yaml` (các bước `wait-serial`, `write-serial`, `delay`, `expect-pin`), ghi log serial vào `simulation/out/*.velxio.serial.log`.
+- `diagram.json` (định dạng sơ đồ cũ) chỉ còn là **tài liệu đi dây tham chiếu**, runner không dùng; bảng pin bên dưới và `docs/wiring/*.svg` là nguồn chính.
+
+### Vì sao không mô phỏng chính file nhị phân của PlatformIO
+`platformio.ini` đã ghim pioarduino 55.03.39 (Arduino-ESP32 3.3.9 / IDF 5.5.4, cùng dòng với toolchain Velxio). Dù vậy binary PlatformIO vẫn làm QEMU của Velxio panic ("Cache disabled but cached memory region accessed") ngay khi một lõi rảnh; trước đó bản Arduino 4.0.0 / IDF 6.1.1 cũng bị y hệt. Vậy **nguyên nhân không phải phiên bản IDF**. Bản build bằng toolchain Velxio của cùng mã nguồn thì ổn định. Khác biệt đã biết: sdkconfig của Velxio tắt task watchdog và interrupt watchdog (`CONFIG_ESP_TASK_WDT=n`, `CONFIG_ESP_INT_WDT=n`), các thư viện dựng sẵn của Arduino thì bật; tắt task watchdog lúc chạy không giúp được, interrupt watchdog chưa thử vì không tắt được ở runtime. Chưa xác định nguyên nhân. Vì vậy dòng "Simulation" trong báo cáo luôn ghi rõ: *mô phỏng bản build Velxio của cùng mã nguồn, không phải binary PlatformIO*; `pio run` là dòng riêng cho ESP32 build.
+
+## Bảng pin mapping
+| Chức năng | Chân ESP32 | Nối tới | Dây (màu trong sơ đồ) |
+|---|---|---|---|
+| Lệnh Van A | GPIO25 | Relay 1 chân IN | xanh lá |
+| Lệnh Van B | GPIO26 | Relay 2 chân IN | xanh dương |
+| Nguồn relay (mô phỏng) | 5V (VIN) | Relay 1 VCC, Relay 2 VCC | đỏ |
+| Mass chung | GND | Relay 1 GND, Relay 2 GND, âm (K) của 2 LED | đen |
+| Nguồn nhánh van (mô phỏng) | 5V | Relay 1 COM, Relay 2 COM | đỏ |
+| Tải van A | Relay 1 NO | điện trở 330 Ω (r1) → LED Van A chân A | cam |
+| Tải van B | Relay 2 NO | điện trở 330 Ω (r2) → LED Van B chân A | cam |
+
+Nguồn sự thật cho GPIO là `channelGpio()` trong `src/Config.cpp` và `pins[]` trong `src/main.cpp` (GPIO25/26, tích cực mức CAO). Relay trong mô phỏng là module tích cực mức cao; relay thật thường tích cực mức THẤP — **không** dùng nguyên cấu hình này cho phần cứng thật (xem HARDWARE.md).
+
+## Kịch bản
+| Tệp | Kiểm tra |
+|---|---|
+| 01_safe_boot | boot: 2 chân = 0, trạng thái LOCKED, lệnh start bị từ chối |
+| 02_duration_limit | từ chối 0/61/không phải số; 5 s bật rồi tự tắt đúng hạn |
+| 03_max_duration_60s | phiên 60 s tự đóng (giới hạn cứng) |
+| 04_no_concurrent_valves | van B bị BUSY khi A chạy; chỉ một chân HIGH |
+| 05_emergency_stop | `stop`, `!` (kể cả giữa dòng) tắt ngay, khóa lại |
+| 06_reset_no_replay | `reboot` khi đang tưới: boot lại LOCKED, chân = 0, không chạy lại |
+| 07_config_persists_across_reboot | cấu hình NVS (2 khu, revision 5) còn nguyên sau `reboot`, không tạo lại; vẫn boot LOCKED |
+| 08_fault_lock_persists | `fault` ghi khóa lỗi bền; sau `reboot` `unlock` bị từ chối (SAFETY_FAULT) cho tới khi `clearfault` rồi `unlock` |
+
+Chưa đo độ trễ dừng: runner hiện chỉ kiểm tra mức chân sau khi chờ ~50 ms, không có dấu thời gian chính xác; phép đo thực tế vẫn cần bàn thử thật.
+
+## Hướng dẫn lắp từng dây (người mới)
+### A. Bàn thử THẬT (chỉ LED) — hình `docs/wiring/bench_led_wiring.svg`
+Ngắt USB trước khi nối. Chỉ dùng LED, không relay/van.
+1. Cắm ESP32 lên breadboard (hai hàng chân hai bên rãnh giữa).
+2. Một đầu điện trở 330 Ω vào GPIO25; đầu kia ra một hàng trống.
+3. Chân **dài** (A, +) của LED A cắm vào hàng đó. 
+4. Lặp lại: GPIO26 → 330 Ω → chân dài LED B.
+5. Chân **ngắn** (K, −) của cả hai LED nối vào ray GND; ray GND nối chân GND của ESP32.
+6. Kiểm tra lại từng dây theo hình, rồi cắm USB truyền dữ liệu. Mở Serial 115200, gõ `unlock` rồi `a 5`.
+Xác nhận vị trí chân theo đúng bo của bạn (sơ đồ minh họa).
+
+### B. Mạch ảo có relay — hình `docs/wiring/virtual_lab_wiring.svg`
+Chỉ là sơ đồ mô phỏng/tham chiếu; **không lắp relay thật nếu chưa được chủ sở hữu duyệt.** Đối chiếu bảng pin ở trên và `diagram.json`; mỗi hàng bảng là một dây.
+
+## Giới hạn đã biết / blocker
+- Trạng thái chạy mô phỏng (Velxio, 2026-12-02): 8/8 PASS (xem docs/ROADMAP.md). Wokwi đã bị loại bỏ (hết quota gói miễn phí; thay bằng công cụ tự host).
+- Mô phỏng chạy gần thời gian thực (kịch bản 03 mất ~63 s). Runner đọc mức chân từ sự kiện `gpio_change`; chân chưa từng đổi được coi là 0.
+- `reboot` là reset phần mềm, không thay thế kiểm thử mất điện/brown-out. Mô phỏng NVS là flash ảo, không chứng minh độ bền ghi hay mất điện giữa chừng.
+- Phát hiện nhờ mô phỏng: tràn stack của loop task khi tạo cấu hình lần đầu (nay `SET_LOOP_TASK_STACK_SIZE(16 KB)`, còn trống tối thiểu ~10.8 KB trong mô phỏng; lệnh `stack` in giá trị này, phải đo lại trên phần cứng).
+- Velxio là dự án bên thứ ba (AGPLv3, giấy phép thương mại riêng cho SaaS/đóng); chỉ dùng cục bộ cho kiểm thử. Ảnh `:master` không ghim phiên bản: ghim digest sau khi ổn định.
+- Kịch bản dùng `expect-pin` trên ESP32 (chân 25/26), không đọc trực tiếp LED; LED/relay là kiểm tra trực quan.

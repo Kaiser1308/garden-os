@@ -1,0 +1,63 @@
+name: '05 Emergency stop: stop command and ! lock take priority'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 30\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - write-serial: "stop\n"
+  - wait-serial: 'OK stopped'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "b 30\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 1
+  - write-serial: "!\n"
+  - wait-serial: 'LOCKED'
+  - delay: 100ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "a 5\n"
+  - wait-serial: 'LOCKED'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "b 10\n!\n"
+  - wait-serial: 'LOCKED'
+  - delay: 200ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0

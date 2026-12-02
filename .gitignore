@@ -1,0 +1,7 @@
+.pio/
+.vscode/
+simulation/out/
+# local tooling (machine-specific, not project source)
+.claude/
+.gitnexus/
+CLAUDE.md

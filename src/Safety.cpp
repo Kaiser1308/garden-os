@@ -1,0 +1,61 @@
+#include "Safety.h"
+namespace garden {
+
+void SafetySupervisor::begin(uint32_t now) {
+    engine_.begin();                 // outputs OFF, locked: boot never energizes
+    tasks_.emergencyStop(now);       // flush anything stale
+    fault_ = false; reason_ = FaultReason::None; stopLatched_ = false; haveLast_ = false; wasRunning_ = false;
+    bool locked = false;
+    const LoadResult lr = lock_.load(locked);
+    if (lr == LoadResult::Corrupt || (lr == LoadResult::Ok && locked)) { fault_ = true; reason_ = FaultReason::BootCheck; }
+    if (budget_ && budget_->faulted()) { fault_ = true; reason_ = FaultReason::BootCheck; }
+    if (stop_.asserted()) { stopLatched_ = true; }   // STOP held at boot: needs release + rearm
+    last_ = now; haveLast_ = true;
+    wdt_.feed();
+}
+
+void SafetySupervisor::raiseFault(FaultReason why, uint32_t now) {
+    tasks_.emergencyStop(now);       // lock first: outputs off, queue flushed
+    fault_ = true; reason_ = why;
+    lock_.save(true);                // best effort; RAM state already locked
+    if (log_) log_->add(EventType::FaultRaised, "", 0, static_cast<uint8_t>(why), now);
+}
+
+void SafetySupervisor::poll(uint32_t now) {
+    if (stop_.asserted()) {          // physical STOP: always wins, no auth, no queue dependency
+        if (!stopLatched_ || engine_.state() != State::Locked) tasks_.emergencyStop(now);
+        stopLatched_ = true;
+    }
+    if (haveLast_ && wasRunning_ && now - last_ > kLoopStallMs) { // deadline may have been overshot
+        ++stalls_;
+        raiseFault(FaultReason::LoopStall, now);
+    }
+    last_ = now; haveLast_ = true;
+    wasRunning_ = engine_.state() == State::Running;
+    wdt_.feed(); // only reached when this loop pass ran; a hang stops the feed => hardware reset
+}
+
+Status SafetySupervisor::unlock(uint32_t now) {
+    if (fault_) return Status::SafetyFault;
+    if (stopLatched_ || stop_.asserted()) return Status::StopActive;
+    engine_.unlock();
+    if (log_) log_->add(EventType::Unlocked, "", 0, 0, now);
+    return Status::Ok;
+}
+
+Status SafetySupervisor::rearm(uint32_t now) {
+    (void)now;
+    if (stop_.asserted()) return Status::StopActive;
+    stopLatched_ = false; // does NOT unlock: unlock() is a separate explicit act
+    return Status::Ok;
+}
+
+Status SafetySupervisor::clearFault(uint32_t now) {
+    if (stop_.asserted()) return Status::StopActive;
+    if (budget_ && budget_->faulted()) return Status::SafetyFault; // budget has its own explicit recovery
+    if (!lock_.save(false)) return Status::StorageError;           // stay faulted if not durable
+    fault_ = false; reason_ = FaultReason::None; stopLatched_ = false;
+    if (log_) log_->add(EventType::FaultCleared, "", 0, 0, now);
+    return Status::Ok;                                              // still locked: unlock() is a separate act
+}
+}

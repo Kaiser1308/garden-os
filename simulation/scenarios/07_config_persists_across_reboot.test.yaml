@@ -1,0 +1,45 @@
+name: '07 Config in NVS survives reboot; no re-creation; still boots LOCKED'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 20\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - write-serial: "reboot\n"
+  - wait-serial: 'REBOOTING'
+  - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - delay: 500ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "status\n"
+  - wait-serial: 'LOCKED zone=-'
+  - write-serial: "a 5\n"
+  - wait-serial: 'LOCKED'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "b 5\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 1
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0

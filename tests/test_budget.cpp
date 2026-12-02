@@ -1,0 +1,124 @@
+#include "Scheduler.h"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+using namespace garden;
+struct Fake : Output {
+    bool on[2] = {false, false};
+    void allOff() override { on[0] = on[1] = false; }
+    void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; }
+};
+struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
+struct BStore : BudgetStore { // mock of durable storage
+    BudgetRecord rec; bool has = false, corrupt = false, failSave = false; int saves = 0;
+    LoadResult load(BudgetRecord& o) override { if (corrupt) return LoadResult::Corrupt; if (!has) return LoadResult::Empty; o = rec; return LoadResult::Ok; }
+    bool save(const BudgetRecord& r) override { if (failSave) return false; rec = r; has = true; ++saves; return true; }
+};
+struct Clock : WallClock {
+    bool ok = true; LocalTime t{0, 600, 100};
+    bool valid() const override { return ok; }
+    LocalTime now() const override { return t; }
+};
+struct Env {
+    Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st};
+    TaskManager q{m, e, 1800}; Clock clk; BStore bs; DailyBudget b;
+    char d1[kIdLen], z1[kIdLen], d2[kIdLen], z2[kIdLen];
+    explicit Env(uint32_t daily = 25, uint32_t cap = 0) : b(bs, cap) {
+        e.begin(); e.unlock(); m.addObserver(&q);
+        assert(m.createDevice(DeviceInput{"V1", 0, true}, d1) == Status::Ok);
+        assert(m.createDevice(DeviceInput{"V2", 1, true}, d2) == Status::Ok);
+        assert(m.createZone(ZoneInput{"A", "", "", d1, true, 10, 30, daily, 3}, z1) == Status::Ok);
+        assert(m.createZone(ZoneInput{"B", "", "", d2, true, 10, 30, 100, 3}, z2) == Status::Ok);
+        b.begin(); q.setBudget(&b, &clk);
+    }
+};
+static int count = 0;
+#define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
+
+int main() {
+    { Env x; uint32_t id; uint32_t t = 0;
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok && x.f.on[0]);
+      assert(x.bs.has && x.bs.rec.entries[0].usedSec == 10 && x.b.usedSec(x.z1) == 10);
+      PASS("reservation is durable before the valve opens"); }
+    { Env x; uint32_t id, t = 0; // limit 25: 10 + 10 ok, third (10) rejected
+      for (int i = 0; i < 2; ++i) { assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok); t += 10000; x.q.tick(t); assert(!x.f.on[0]); }
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::DailyLimitExceeded);
+      assert(!x.f.on[0] && x.q.queuedCount() == 0 && x.b.usedSec(x.z1) == 20);
+      assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, t, id) == Status::Ok); // exactly fills 25
+      PASS("daily limit enforced (manual and exact fill)"); }
+    { Env x; uint32_t id; x.bs.failSave = true;
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 0, id) == Status::Ok); // pre-check passes, reserve fails at dispatch
+      assert(!x.f.on[0] && !x.q.running() && x.q.find(id)->status == TaskStatus::Failed && x.q.find(id)->reason == StopReason::StorageFault);
+      assert(x.b.usedSec(x.z1) == 0);
+      PASS("storage failure denies start and charges nothing"); }
+    { Env x; uint32_t id; x.clk.ok = false;
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 0, id) == Status::ClockInvalid && !x.f.on[0]);
+      x.clk.ok = true; x.clk.t.minuteOfDay = 1439;
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 0, id) == Status::MidnightGuard && !x.f.on[0]);
+      x.clk.t.minuteOfDay = 1438; assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 0, id) == Status::Ok);
+      PASS("invalid clock and last minute of the day block even manual starts"); }
+    { Env x; uint32_t id, t = 0;
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, t, id) == Status::Ok); // 20 charged
+      x.q.cancelTask(id, t + 3500); // ran 3.5 s -> rounds up to 4 s -> release 16
+      assert(x.b.usedSec(x.z1) == 4 && !x.f.on[0]);
+      PASS("manual stop releases unused time (elapsed rounded up)"); }
+    { Env x; uint32_t id; x.bs.rec = BudgetRecord();
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, id) == Status::Ok);
+      x.bs.failSave = true; x.q.stopZone(x.z1, 2000);
+      assert(x.b.usedSec(x.z1) == 20 && !x.f.on[0]); // release failed: stays charged
+      PASS("failed release keeps the reservation charged"); }
+    { Env x; uint32_t id;
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, id) == Status::Ok);
+      x.q.emergencyStop(1000); assert(x.b.usedSec(x.z1) == 20 && !x.f.on[0]);
+      assert(x.m.updateZone(x.z1, ZoneInput{"A2", "", "", x.d1, false, 10, 30, 25, 3}, x.m.revision()) == Status::Ok);
+      assert(x.b.usedSec(x.z1) == 20);
+      PASS("emergency stop / config change do not refund"); }
+    { Env x; uint32_t id, t = 0;
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, t, id) == Status::Ok);
+      // simulated reboot mid-run: new objects, same durable store. Interrupted run stays charged, no task replay.
+      Fake f2; IrrigationEngine e2(f2); MemoryIdAllocator ids2; Store st2; ConfigManager m2(e2, ids2, st2);
+      TaskManager q2(m2, e2); DailyBudget b2(x.bs); e2.begin(); b2.begin(); q2.setBudget(&b2, &x.clk);
+      assert(!f2.on[0] && !q2.running() && q2.queuedCount() == 0);
+      assert(b2.usedSec(x.z1) == 20 && b2.watermarkDay() == 100);
+      PASS("reboot keeps interrupted reservation charged; outputs off; no replay"); }
+    { Env x; uint32_t id, t = 0;
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok); t += 10000; x.q.tick(t);
+      x.clk.t.dayNumber = 99; // clock rolled back
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok); t += 10000; x.q.tick(t);
+      assert(x.b.usedSec(x.z1) == 20 && x.b.watermarkDay() == 100);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::DailyLimitExceeded);
+      PASS("clock rollback cannot reset the budget"); }
+    { Env x; uint32_t id, t = 0;
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok); t += 10000; x.q.tick(t);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok); t += 10000; x.q.tick(t);
+      x.clk.t.dayNumber = 101;
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok);
+      assert(x.b.usedSec(x.z1) == 10 && x.b.watermarkDay() == 101);
+      PASS("new day resets counters"); }
+    { Env x(100, 15); uint32_t id, t = 0; // global cap 15 s across zones
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok); t += 10000; x.q.tick(t);
+      assert(x.q.enqueue(x.z2, 10, TaskSource::Manual, t, id) == Status::DailyLimitExceeded);
+      assert(x.q.enqueue(x.z2, 5, TaskSource::Manual, t, id) == Status::Ok);
+      PASS("optional global cap spans zones"); }
+    { BStore bs; bs.corrupt = true; DailyBudget b(bs); b.begin(); Clock c; uint32_t d;
+      assert(b.faulted() && b.reserve("zone_001", 5, 100, c, d) == Status::StorageError && bs.saves == 0);
+      bs.failSave = true; assert(!b.recoverFromFault() && b.faulted());
+      bs.failSave = false; bs.corrupt = false; assert(b.recoverFromFault() && !b.faulted());
+      assert(b.reserve("zone_001", 5, 100, c, d) == Status::Ok);
+      PASS("corrupt store fails closed until explicit recovery"); }
+    { Env x; uint32_t id, t = 0; // lowered limit applies immediately; queued task rechecked at dispatch
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok);
+      uint32_t id2; assert(x.q.enqueue(x.z2, 10, TaskSource::Manual, t, id2) == Status::Ok); // queued
+      assert(x.m.updateZone(x.z2, ZoneInput{"B", "", "", x.d2, true, 5, 30, 5, 3}, x.m.revision()) == Status::Ok);
+      assert(x.q.find(id2)->status == TaskStatus::Cancelled); // critical edit cancelled it
+      assert(x.q.enqueue(x.z2, 10, TaskSource::Manual, t, id2) == Status::DailyLimitExceeded);
+      PASS("lowering daily limit takes effect immediately"); }
+    { Env x; // zone slots: deleted zones keep their budget slot until the day rolls (no reset-by-recreate)
+      uint32_t id, t = 0; char z[kIdLen];
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok); t += 10000; x.q.tick(t);
+      assert(x.m.deleteZone(x.z1, x.m.revision()) == Status::Ok);
+      assert(x.m.createZone(ZoneInput{"A", "", "", x.d1, true, 10, 30, 25, 3}, z) == Status::Ok);
+      assert(x.b.usedSec(z) == 0 && x.b.totalSec() == 10); // aggregate still remembers it
+      PASS("budget slot and total survive zone deletion"); }
+    printf("%d passed\n", count);
+}

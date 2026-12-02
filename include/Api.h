@@ -1,0 +1,88 @@
+#pragma once
+// M6a: transport-independent REST service (docs/API_SPEC.md). No HTTP server, no heap, no blocking, no GPIO.
+// A transport (M7/M8: ESP32 HTTP server on the trusted LAN only) fills ApiRequest, calls ApiService::handle() from the
+// single main-loop context, and writes the response. Handlers only call the services that already enforce the safety
+// invariants (ConfigManager, TaskManager, SafetySupervisor); the API never touches the driver or GPIO.
+//
+// Proposed request schemas are FLAT JSON (no nested "settings"); they are not final until tested end to end.
+// Physical STOP stays independent of the API (SafetySupervisor); API STOP uses the same emergencyStop path.
+#include "EventLog.h"
+#include "Json.h"
+#include "Safety.h"
+#include "TaskQueue.h"
+namespace garden {
+
+constexpr size_t kApiBodyMax = 8192;     // request body cap (413 above)
+constexpr size_t kApiRespMax = 4096;
+constexpr size_t kMaxUsers = 4;
+constexpr size_t kMaxSessions = 4;
+constexpr size_t kUserNameMax = 15;
+constexpr size_t kPasswordMin = 8, kPasswordMax = 64;
+constexpr uint32_t kSessionIdleMs = 30u * 60u * 1000u;
+constexpr uint8_t kLoginFailLimit = 5;
+constexpr uint32_t kLoginLockMs = 30000;
+constexpr size_t kLogPageMax = 20;
+constexpr size_t kDedupeSlots = 8;
+
+enum class Role : uint8_t { None = 0, Operator = 1, Admin = 2 };
+
+// Password hashing and randomness are injected: the ESP32 build uses mbedtls PBKDF2-HMAC-SHA256 and the hardware RNG.
+// No default users and no built-in secrets exist anywhere in the firmware.
+class PasswordHasher {
+public:
+    virtual ~PasswordHasher() = default;
+    virtual void hash(const uint8_t salt[16], const char* password, uint8_t out[32]) = 0;
+};
+class RandomSource {
+public:
+    virtual ~RandomSource() = default;
+    virtual bool fill(uint8_t* out, size_t n) = 0; // false = no entropy: callers fail closed
+};
+
+class AuthService {
+public:
+    AuthService(PasswordHasher& h, RandomSource& r) : hasher_(h), rng_(r) {}
+    // Provisioning (not exposed through the API in M6a). Name 1..15 of [A-Za-z0-9_.-], password 8..64 printable.
+    Status addUser(const char* name, const char* password, Role role);
+    // Ok: token (33 bytes incl NUL), role. InvalidPayload bad credentials; Busy = rate limited; StorageError = no entropy / full.
+    Status login(const char* name, const char* password, uint32_t now, char (&token)[33], Role& role);
+    void logout(const char* token);
+    // Role::None when unknown/expired. Refreshes the idle timer.
+    Role check(const char* token, uint32_t now);
+    size_t userCount() const { return userCount_; }
+private:
+    struct User { char name[kUserNameMax + 1]; Role role; uint8_t salt[16]; uint8_t hash[32]; };
+    struct Session { bool used; char token[33]; Role role; uint32_t lastMs; };
+    PasswordHasher& hasher_; RandomSource& rng_;
+    User users_[kMaxUsers]; size_t userCount_ = 0;
+    Session sessions_[kMaxSessions] = {};
+    uint8_t fails_ = 0; uint32_t lockedAt_ = 0; bool locked_ = false;
+};
+
+struct ApiRequest {
+    const char* method;   // "GET", "POST", "PUT", "DELETE"
+    const char* path;     // e.g. "/api/v1/zones/zone_001" (no query)
+    const char* query;    // "a=1&b=2" or nullptr
+    const char* body;     // may be nullptr
+    size_t bodyLen;
+    const char* token;    // bearer token from the transport, or nullptr
+};
+struct ApiResponse { int status = 500; char body[kApiRespMax]; };
+
+class ApiService {
+public:
+    ApiService(ConfigManager& cfg, TaskManager& tasks, SafetySupervisor& safety, EventLog& log, AuthService& auth, RandomSource& rng)
+        : cfg_(cfg), tasks_(tasks), safety_(safety), log_(log), auth_(auth), rng_(rng) {}
+    // Draws the boot ID (clients must never replay a start across a boot). Call once after boot.
+    void begin();
+    uint32_t bootId() const { return bootId_; }
+    void handle(const ApiRequest& req, uint32_t now, ApiResponse& out);
+private:
+    ConfigManager& cfg_; TaskManager& tasks_; SafetySupervisor& safety_; EventLog& log_; AuthService& auth_; RandomSource& rng_;
+    uint32_t bootId_ = 0;
+    struct Dedupe { bool used; char reqId[24]; uint32_t hash; uint32_t taskId; };
+    Dedupe dedupe_[kDedupeSlots] = {}; size_t dedupeNext_ = 0;
+    struct Ctx;
+    void route(Ctx& c);
+};
+}

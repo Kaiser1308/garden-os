@@ -1,0 +1,91 @@
+#include "Safety.h"
+#include <cassert>
+#include <cstdio>
+using namespace garden;
+struct Fake : Output {
+    bool on[2] = {false, false};
+    void allOff() override { on[0] = on[1] = false; }
+    void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; }
+};
+struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
+struct LStore : LockStore {
+    bool locked = false, has = false, corrupt = false, failSave = false;
+    LoadResult load(bool& l) override { if (corrupt) return LoadResult::Corrupt; if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; }
+    bool save(bool l) override { if (failSave) return false; locked = l; has = true; return true; }
+};
+struct Stop : StopInput { bool down = false; bool asserted() override { return down; } };
+struct Wdt : HardwareWatchdog { int feeds = 0; void feed() override { ++feeds; } };
+struct BStore : BudgetStore {
+    bool corrupt = false;
+    LoadResult load(BudgetRecord&) override { return corrupt ? LoadResult::Corrupt : LoadResult::Empty; }
+    bool save(const BudgetRecord&) override { return true; }
+};
+struct Env {
+    Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st};
+    TaskManager q{m, e}; LStore ls; Stop stop; Wdt wdt; BStore bs; DailyBudget b{bs};
+    SafetySupervisor s{e, q, ls, stop, wdt, &b};
+    char d1[kIdLen], z1[kIdLen];
+    Env() {
+        m.addObserver(&q);
+        e.begin(); e.unlock();
+        assert(m.createDevice(DeviceInput{"V1", 0, true}, d1) == Status::Ok);
+        assert(m.createZone(ZoneInput{"A", "", "", d1, true, 10, 30, 100, 3}, z1) == Status::Ok);
+        b.begin(); s.begin(0);
+    }
+};
+static int count = 0;
+#define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
+
+int main() {
+    { Env x; uint32_t id;
+      assert(x.e.state() == State::Locked && !x.f.on[0] && x.s.mode() == SafetyMode::Locked);
+      assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 0, id) == Status::SystemLocked);
+      assert(x.s.unlock(1) == Status::Ok && x.s.mode() == SafetyMode::Ready);
+      PASS("boot: outputs off, locked, explicit unlock needed"); }
+    { Env x; x.ls.has = true; x.ls.locked = true; x.s.begin(0);
+      assert(x.s.mode() == SafetyMode::Fault && x.s.unlock(1) == Status::SafetyFault && x.e.state() == State::Locked);
+      assert(x.s.clearFault(2) == Status::Ok && x.e.state() == State::Locked && !x.ls.locked); // clear != unlock
+      assert(x.s.unlock(3) == Status::Ok);
+      PASS("persistent lock survives reboot; recovery and unlock are separate acts"); }
+    { Env x; x.ls.corrupt = true; x.s.begin(0);
+      assert(x.s.mode() == SafetyMode::Fault && x.s.unlock(1) == Status::SafetyFault);
+      PASS("unreadable lock store fails closed"); }
+    { Env x; x.bs.corrupt = true; x.b.begin(); x.s.begin(0);
+      assert(x.s.mode() == SafetyMode::Fault && x.s.clearFault(1) == Status::SafetyFault);
+      PASS("faulted budget blocks boot and fault clearing"); }
+    { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 10, id) == Status::Ok && x.f.on[0]);
+      x.stop.down = true; x.s.poll(20);
+      assert(!x.f.on[0] && x.e.state() == State::Locked && x.s.stopLatched() && !x.q.running());
+      assert(x.s.unlock(30) == Status::StopActive); // still held
+      x.stop.down = false; assert(x.s.unlock(40) == Status::StopActive); // released but not rearmed
+      assert(x.s.rearm(50) == Status::Ok && x.e.state() == State::Locked && !x.q.running()); // rearm does not unlock/resume
+      assert(x.s.unlock(60) == Status::Ok && !x.f.on[0] && !x.q.running());
+      PASS("physical STOP latches; needs release + rearm + explicit unlock; no resume"); }
+    { Env x; x.stop.down = true; x.s.begin(0);
+      assert(x.s.stopLatched() && x.s.unlock(1) == Status::StopActive && x.s.rearm(1) == Status::StopActive);
+      PASS("STOP held at boot blocks unlock"); }
+    { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 100, id) == Status::Ok);
+      x.s.poll(200); x.s.poll(300); assert(x.f.on[0] && x.s.mode() == SafetyMode::Ready);
+      x.s.poll(300 + kLoopStallMs + 1); // loop was blocked
+      assert(!x.f.on[0] && x.s.mode() == SafetyMode::Fault && x.s.faultReason() == FaultReason::LoopStall && x.ls.locked && x.s.stalls() == 1);
+      assert(x.s.unlock(5000) == Status::SafetyFault);
+      PASS("loop stall while running => outputs off, durable fault lock"); }
+    { Env x; assert(x.s.unlock(1) == Status::Ok);
+      x.s.poll(10); x.s.poll(10 + 60000); // idle gap is harmless
+      assert(x.s.mode() == SafetyMode::Ready && x.s.stalls() == 0);
+      PASS("long idle gap is not a fault"); }
+    { Env x; x.ls.failSave = true; x.s.raiseFault(FaultReason::Manual, 5);
+      assert(x.s.mode() == SafetyMode::Fault && x.e.state() == State::Locked && x.s.unlock(6) == Status::SafetyFault);
+      assert(x.s.clearFault(7) == Status::StorageError && x.s.mode() == SafetyMode::Fault);
+      PASS("fault stays locked in RAM if durable save fails; clear needs durable save"); }
+    { Env x; int before = x.wdt.feeds; x.s.poll(1); x.s.poll(2); assert(x.wdt.feeds == before + 2);
+      PASS("watchdog fed once per completed loop pass"); }
+    { Env x; uint32_t id, t = 0; assert(x.s.unlock(1) == Status::Ok);
+      for (int i = 0; i < 3; ++i) { // STOP works even if the queue is saturated with a busy engine
+          x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id); }
+      x.stop.down = true; x.s.poll(5); assert(!x.f.on[0] && x.q.queuedCount() == 0);
+      PASS("STOP priority independent of queue state"); }
+    printf("%d passed\n", count);
+}

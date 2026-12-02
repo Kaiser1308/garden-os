@@ -1,0 +1,53 @@
+# REST API contract V1 (service layer implemented and host-tested; no HTTP transport yet)
+
+Base `/api/v1`, HTTP JSON UTF-8 on trusted LAN, mDNS `garden.local` with IP fallback. snake_case, seconds, ISO8601. Resource and command APIs separated. No arbitrary GPIO endpoints. All mutations serialized via services. Proposed routes (35):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /system/status | System mode, clock, connectivity, active task, queue, revision |
+| GET | /system/info | Firmware, board, heap, flash, uptime |
+| GET, PUT | /system/config | Read/update validated settings, revision required for PUT |
+| POST | /system/pause | Pause automatic schedules |
+| POST | /system/resume | Enable schedules, no catch-up |
+| POST | /system/stop | Global stop and lock |
+| POST | /system/unlock | Explicit unlock after safety checks; no replay |
+| GET, POST | /devices | List/register supported hardware |
+| GET, PUT, DELETE | /devices/:id | Get/update/delete device |
+| GET, POST | /zones | List/create zones |
+| GET, PUT, DELETE | /zones/:id | Get/update/delete zone |
+| GET, POST | /automations | List/create automation |
+| GET, PUT, DELETE | /automations/:id | Get/update/delete rule |
+| POST | /automations/:id/run | Request manual execution with validation |
+| POST | /irrigation/start | Request bounded watering |
+| POST | /irrigation/stop | Stop zone and cancel queued matching tasks |
+| GET | /irrigation/status | Active/queued state |
+| GET | /tasks | List tasks |
+| GET | /tasks/:id | Task status |
+| POST | /tasks/:id/cancel | Cancel queued or stop active task |
+| GET | /logs | Paginated history |
+| GET | /logs/:id | Event detail |
+| POST | /auth/login | Authenticate |
+| POST | /auth/logout | End session |
+| GET | /auth/session | Session and role |
+
+Success envelope: `{"success":true,"data":{},"error":null}`. Error envelope: `{"success":false,"data":null,"error":{"code":"ZONE_NOT_FOUND","message":"Khu vực không tồn tại"}}`. Conflict may include current revision in data. HTTP 200/201/202 success; 400 malformed, 401 unauthenticated, 403 forbidden, 404 missing, 409 state/conflict, 413 oversized, 422 semantic invalid, 429 rate limit, 500 internal, 503 unavailable. 202 only indicates accepted task, not water flow.
+
+### Example start
+POST `/irrigation/start` body `{"zone_id":"zone_001","duration_sec":600,"request_id":"req_a8f912"}`. Return 202 with `data:{"task_id":"task_018","zone_id":"zone_001","status":"queued","duration_sec":600}`. Same request ID and payload within documented dedupe retention returns same result; same ID/different payload returns conflict. Do not promise durable deduplication across reboot until implemented. Client should never automatically replay a start across boot; expose boot ID. STOP should be idempotent. Invalid or expired requests must not energize outputs.
+
+### Config changes
+POST/PUT/DELETE include expected config_revision (DELETE via header or query parameter, choose one documented approach); server assigns IDs and increments revision only after durable commit. Conflict returns REVISION_CONFLICT/current revision. Full update PUT semantics (not arbitrary merge) with documented schema. Refer to DATA_MODEL.md. Never allow writable runtime state from client.
+
+### Errors
+INVALID_PAYLOAD, INVALID_DURATION, ZONE_NOT_FOUND, ZONE_DISABLED, DEVICE_NOT_FOUND, DEVICE_IN_USE, INVALID_GPIO, DUPLICATE_TASK, QUEUE_FULL, DAILY_LIMIT_EXCEEDED, SYSTEM_LOCKED, CLOCK_INVALID, REVISION_CONFLICT, STORAGE_ERROR, UNAUTHORIZED, FORBIDDEN. Extend with documented codes for physical STOP, expired task, unsupported type.
+
+### Auth / network
+Admin CRUD/config/diagnostics, operator status/manual/stop/pause/resume; unlock permission and physical STOP interlock must be defined explicitly. Session tokens generated securely, expiration, rate limit, hashed salted passwords (no plaintext or hardcoded secrets), CSRF defense if cookies, same-origin UI. No credentials in logs. HTTP lacks encryption, trusted LAN only; no port forward. Physical STOP unauthenticated and independent of API. Slow clients and malformed JSON must not block safety. Limit body 8 KiB, sessions 4 proposed, paginated logs 20/page, bound allocations, poll status every ~2s (reduce background), diagnostics 5–10s. UI marks stale state, never infers physical valve/flow. Final request schemas, auth mechanics and HTTP timeout strategy to be tested before deployment.
+
+## Implemented in M6a (src/Api.cpp, host-tested; see docs/ROADMAP.md)
+Transport-independent `ApiService::handle(request, now, response)`; the HTTP server (trusted LAN only) is a later step.
+- Routes: auth login/logout/session; system status/stop/unlock/pause/resume; devices and zones list/get/create/update/delete; irrigation start/stop/status; tasks list/get/cancel; logs (offset/limit, max 20 per page). **Not yet:** /system/info, /system/config, automations (+run), /logs/:id.
+- Request schemas are flat JSON (proposed): zone = name, description?, icon?, device_id, enabled, default_duration_sec, max_duration_sec, daily_limit_sec, priority; device = name, channel, enabled; PUT adds config_revision; DELETE takes `?config_revision=N` (chosen approach); start = zone_id, duration_sec?, request_id?.
+- Roles (proposed): operator = read, start/stop, cancel tasks, system stop/pause/resume; admin = also CRUD and **unlock**. Extra codes: REQUEST_ID_CONFLICT, RATE_LIMITED, PAYLOAD_TOO_LARGE, TASK_NOT_FOUND, SAFETY_FAULT, STOP_ACTIVE, PAUSED, DEVICE_DISABLED, CHANNEL_IN_USE, LIMIT_REACHED, METHOD_NOT_ALLOWED, NOT_FOUND. Semantic validation errors are 422, malformed JSON 400.
+- Auth: bearer token (32 hex from RNG), 4 sessions without eviction, 30 min idle timeout, 5 failed logins => 30 s lock (global), hashes compared in constant time. Password hashing and RNG are injected interfaces (ESP32: PBKDF2-HMAC-SHA256 + hardware RNG, **not yet written**); no default users, no embedded secrets; provisioning is not exposed over the API yet.
+- request_id: 8-slot RAM dedupe; same id + payload returns the same task without a new start; same id + different payload = 409. Lost on reboot; `boot_id` is in /system/status so clients never replay a start across a boot.

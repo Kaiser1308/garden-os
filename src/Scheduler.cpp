@@ -1,0 +1,106 @@
+#include "Scheduler.h"
+#include <stdio.h>
+#include <string.h>
+namespace garden {
+namespace {
+bool sameId(const char* a, const char* b) { return a && b && strncmp(a, b, kIdLen) == 0; }
+}
+
+void Scheduler::snapshot(ScheduleState& o) const {
+    o = ScheduleState();
+    for (size_t i = 0; i < count_; ++i) o.s[i] = s_[i];
+    o.count = static_cast<uint8_t>(count_); o.nextId = nextId_; o.markerValid = markerValid_; o.marker = marker_;
+}
+bool Scheduler::persist() {
+    if (!storage_) return true;
+    ScheduleState st; snapshot(st);
+    return storage_->save(st);
+}
+
+Status Scheduler::restore(const ScheduleState& l) {
+    if (l.count > kMaxSchedules) return Status::InvalidPayload;
+    uint32_t maxN = 0;
+    for (uint8_t i = 0; i < l.count; ++i) {
+        const Schedule& s = l.s[i];
+        if (!memchr(s.id, 0, kIdLen) || !memchr(s.zoneId, 0, kIdLen) || strncmp(s.id, "sched_", 6) != 0) return Status::InvalidPayload;
+        unsigned n = 0; if (sscanf(s.id + 6, "%u", &n) != 1 || n == 0) return Status::InvalidPayload;
+        if (n > maxN) maxN = n;
+        if (s.weekdayMask == 0 || (s.weekdayMask & 0x80) || s.minuteOfDay >= 1440) return Status::InvalidPayload;
+        const ZoneConfig* z = cfg_.findZone(s.zoneId);
+        if (!z) return Status::ZoneNotFound;                       // no dangling reference
+        if (s.durationSec == 0 || s.durationSec > z->maxSec || s.durationSec > kHardCapSec) return Status::InvalidDuration;
+        for (uint8_t j = 0; j < i; ++j) if (sameId(l.s[j].id, s.id)) return Status::InvalidPayload;
+    }
+    if (l.nextId < maxN || l.nextId > 999999u) return Status::InvalidPayload; // IDs must never be reused
+    count_ = l.count;
+    for (size_t i = 0; i < count_; ++i) s_[i] = l.s[i];
+    nextId_ = l.nextId; markerValid_ = l.markerValid; marker_ = l.marker;
+    haveBase_ = false; // first valid minute after boot is still a baseline; the marker only ever raises it
+    return Status::Ok;
+}
+
+Status Scheduler::add(const ScheduleInput& in, char (&outId)[kIdLen]) {
+    if (!in.zoneId || in.weekdayMask == 0 || (in.weekdayMask & 0x80) || in.minuteOfDay >= 1440) return Status::InvalidPayload;
+    const ZoneConfig* z = cfg_.findZone(in.zoneId);
+    if (!z) return Status::ZoneNotFound;
+    if (in.durationSec == 0 || in.durationSec > z->maxSec) return Status::InvalidDuration;
+    if (count_ >= kMaxSchedules) return Status::LimitReached;
+    if (nextId_ >= 999999u) return Status::IdExhausted;
+    const size_t oldCount = count_; const uint32_t oldNext = nextId_;
+    Schedule& s = s_[count_++];
+    memset(&s, 0, sizeof s);
+    snprintf(s.id, kIdLen, "sched_%03u", static_cast<unsigned>(++nextId_)); // never reused
+    memcpy(s.zoneId, z->id, kIdLen);
+    s.weekdayMask = in.weekdayMask; s.minuteOfDay = in.minuteOfDay; s.durationSec = in.durationSec; s.enabled = in.enabled;
+    if (!persist()) { count_ = oldCount; nextId_ = oldNext + 1; return Status::StorageError; } // ID stays burned in RAM
+    memcpy(outId, s.id, kIdLen);
+    return Status::Ok;
+}
+const Schedule* Scheduler::find(const char* id) const {
+    for (size_t i = 0; i < count_; ++i) if (sameId(s_[i].id, id)) return &s_[i];
+    return nullptr;
+}
+Status Scheduler::remove(const char* id) {
+    for (size_t i = 0; i < count_; ++i) if (sameId(s_[i].id, id)) {
+        for (size_t j = i; j + 1 < count_; ++j) s_[j] = s_[j + 1];
+        --count_;
+        persist(); // best effort: a stale durable copy is revalidated at boot and can only hold fewer/older entries
+        return Status::Ok;
+    }
+    return Status::ScheduleNotFound;
+}
+
+unsigned Scheduler::poll(uint32_t nowMs) {
+    if (!clock_.valid()) return 0; // invalid clock: nothing scheduled may run
+    const LocalTime t = clock_.now();
+    if (t.weekday > 6 || t.minuteOfDay >= 1440) return 0;
+    const int64_t key = static_cast<int64_t>(t.dayNumber) * 1440 + t.minuteOfDay;
+    if (!haveBase_) { haveBase_ = true; highWater_ = (markerValid_ && marker_ > key) ? marker_ : key; return 0; } // boot/first-sync minute never fires (no reboot double-fire)
+    if (key <= highWater_) return 0;                                  // same minute, or clock stepped backwards
+    highWater_ = key;
+    bool due = false;
+    for (size_t i = 0; i < count_; ++i)
+        if (s_[i].enabled && s_[i].minuteOfDay == t.minuteOfDay && (s_[i].weekdayMask & (1u << t.weekday))) due = true;
+    if (!due) return 0;
+    markerValid_ = true; marker_ = key;
+    if (!persist()) { ++skipped_; return 0; } // cannot prove this occurrence is recorded: skip rather than risk a repeat
+    unsigned fired = 0;
+    for (size_t i = 0; i < count_; ++i) {
+        const Schedule& s = s_[i];
+        if (!s.enabled || s.minuteOfDay != t.minuteOfDay || !(s.weekdayMask & (1u << t.weekday))) continue;
+        uint32_t id;
+        if (tasks_.enqueue(s.zoneId, s.durationSec, TaskSource::Scheduled, nowMs, id) == Status::Ok) ++fired; else ++skipped_;
+    }
+    return fired; // no catch-up: minutes skipped by a forward clock jump are not replayed
+}
+
+// After any committed config change: no schedule may reference a missing zone or exceed the zone max.
+void Scheduler::onCommitted() {
+    for (size_t i = 0; i < count_;) {
+        const ZoneConfig* z = cfg_.findZone(s_[i].zoneId);
+        if (!z) { for (size_t j = i; j + 1 < count_; ++j) s_[j] = s_[j + 1]; --count_; continue; }
+        if (s_[i].durationSec > z->maxSec) s_[i].enabled = false;
+        ++i;
+    }
+}
+}

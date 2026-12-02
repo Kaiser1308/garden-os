@@ -1,0 +1,70 @@
+PASS boot defaults off and locked
+PASS locked rejects start
+PASS start zone A
+PASS reject concurrent and duplicate starts
+PASS exact deadline shuts off
+PASS manual stop and upper duration limit
+PASS invalid inputs rejected
+PASS lock dominates stop and unlock does not resume
+PASS millis rollover
+PASS restart cancels session
+PASS unlock while running is no-op; late tick closes
+11/11 passed
+PASS channel allowlist is only GPIO25/26
+PASS create/read device, never energizes
+PASS device validation: name, channel allowlist
+PASS duplicate channel rejected, UTF-8 names accepted
+PASS update device: rename, stale revision, channel clash, not found
+PASS delete device: bound is rejected, free is removed
+PASS zone binding: unique device, existing device
+PASS zone validation: limits, priority, icon, description
+PASS optional zone text fields default to empty
+PASS rename zone keeps ID; stale revision; binding clash
+PASS cosmetic edit does not stop active zone
+PASS critical limit change stops active zone
+PASS disable active zone stops it; disabled zone cannot start
+PASS second zone refused while one is active
+PASS disable device stops its zone and blocks start
+PASS delete active zone stops it; unrelated delete does not
+PASS rejected mutations never stop the active zone
+PASS re-channeling a device stops old output and routes new starts
+PASS storage failure keeps old config, active stays stopped
+PASS persist happens before the new revision is published
+PASS IDs never reused (after failure or delete)
+PASS only two physical channels exist
+PASS allocator exhaustion is reported, kinds independent
+PASS start: not found, over zone max, locked
+PASS zone at hard cap still bounded by engine deadline
+PASS over-long ID lookups do not match
+26 passed
+PASS immediate dispatch, completes at deadline, outputs off
+PASS second task waits; runs after first; one active zone
+PASS no duplicate active/queued task for a zone
+PASS dispatch order basics
+PASS manual before scheduled, then zone priority
+PASS equal priority keeps FIFO order
+PASS queued task expires on monotonic timeout and never runs
+PASS millis rollover handled in queue timing
+PASS cancel queued and running tasks; unknown id rejected
+PASS zone STOP cancels running + matching queued, idempotent
+PASS global STOP locks, flushes, unlock does not resume
+PASS lock/unlock between ticks still flushes old tasks
+PASS engine stopped directly is recorded as cancelled
+PASS critical edits/deletes cancel affected queued tasks; cosmetic do not
+PASS disabling a device cancels its zones' tasks and blocks new ones
+PASS critical edit on running zone cancels the running task
+PASS failed commit never resumes cancelled work
+PASS invalid zone/duration rejected, nothing energized
+PASS task IDs monotonic, never reused
+PASS pause blocks/cancels scheduled work, manual still allowed
+PASS schedule validation, remove, IDs not reused
+PASS fires on matching weekday/minute exactly once
+PASS boot minute never fires (reboot mid-minute)
+PASS invalid clock never fires
+PASS clock jumps: no catch-up, no refire after step back
+PASS disabled schedule does not fire
+PASS paused automation skips due occurrence (counted, not replayed)
+PASS no dangling schedules after zone edit/delete
+PASS simultaneous schedules serialize through the queue
+PASS locked system: scheduled start refused
+30 passed
