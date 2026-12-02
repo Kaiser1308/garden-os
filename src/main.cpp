@@ -5,6 +5,7 @@
 #include "IrrigationEngine.h"
 #include "NvsBlobStore.h"
 #include "Storage.h"
+#include "Esp32Crypto.h"
 #if !defined(GARDEN_LED_PROTOTYPE) || GARDEN_LED_PROTOTYPE != 1
 #error This firmware is a bench-only LED prototype. Relay deployment is not supported.
 #endif
@@ -95,6 +96,21 @@ const char* startResultName(Status s) {
         default: return "REJECTED";
     }
 }
+// ---- crypto (M6b-2): adapters only; not yet used by any network service. All heavy work runs on the core-0 worker; the loop only polls flags.
+EspCryptoStack crypto; CryptoCheck chk; CryptoBench bench; bool chkPending = false, benchPending = false;
+void pollCrypto() {
+    char m[96];
+    if (chkPending && chk.done) {
+        chkPending = false;
+        snprintf(m, sizeof m, "CRYPTO selftest=%s rng_source=%s rng=%s health=%s", chk.selfTest ? "PASS" : "FAIL", chk.rngReady ? "READY" : "NOT_READY", chk.rngOk ? "OK" : "FAIL", chk.rngHealthy ? "OK" : "FAIL");
+        say(m);
+    }
+    if (benchPending && bench.done) {
+        benchPending = false;
+        snprintf(m, sizeof m, "CRYPTO_BENCH iterations=%u ms=%u result=%s", static_cast<unsigned>(bench.iterations), static_cast<unsigned>(bench.us / 1000), bench.result == CryptoResult::Ok ? "OK" : "FAIL");
+        say(m);
+    }
+}
 // First boot only: two bench channels/zones. Returns false on any failure (caller faults).
 bool createDefaults() {
     char d[2][kIdLen], z[kIdLen];
@@ -149,6 +165,13 @@ void command(const char* cmd) {
             static_cast<unsigned>(cfg.deviceCount()), static_cast<unsigned long>(cfg.revision()));
         say(msg); return;
     }
+    if (!strcmp(cmd,"crypto")) { if (chkPending || benchPending) say("BUSY"); else if (crypto.startCheck(chk)) { chkPending = true; say("CRYPTO started"); } else say("CRYPTO unavailable"); return; }
+    if (!strncmp(cmd,"cryptobench ",12)) {
+        const long n = atol(cmd + 12);
+        if (n < static_cast<long>(kPbkdf2MinIterations) || n > static_cast<long>(kPbkdf2MaxIterations)) { say("INVALID_ITERATIONS"); return; }
+        if (chkPending || benchPending) say("BUSY"); else if (crypto.startBench(bench, static_cast<uint32_t>(n))) { benchPending = true; say("CRYPTO_BENCH started"); } else say("CRYPTO unavailable");
+        return;
+    }
     if (!strcmp(cmd,"status")) { status(); return; }
     if (!strcmp(cmd,"reboot")) { tasks.emergencyStop(millis()); say("REBOOTING"); Serial.flush(); delay(20); ESP.restart(); return; } // bench/simulation: software reset, outputs OFF first
     if ((cmd[0]=='a' || cmd[0]=='b') && (cmd[1]=='\0' || cmd[1]==' ')) {
@@ -197,11 +220,13 @@ void setup() {
     if (esp_task_wdt_init(&wcfg) == ESP_ERR_INVALID_STATE) esp_task_wdt_reconfigure(&wcfg); // Arduino core may have armed it already
     esp_task_wdt_add(nullptr);
     bootStack();
+    say(crypto.begin() ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // adapters only; failure just leaves crypto (and later auth) unavailable
 }
 void loop() {
     safety.poll(millis());   // stall detection + watchdog feed
     tasks.tick(millis());    // ticks the engine, completes/expires/dispatches
     sched.poll(millis());    // never fires without a valid clock
     pollSerial();
+    pollCrypto();
     tasks.tick(millis());
 }

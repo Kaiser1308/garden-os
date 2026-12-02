@@ -28,10 +28,12 @@ enum class Role : uint8_t { None = 0, Operator = 1, Admin = 2 };
 
 // Password hashing and randomness are injected: the ESP32 build uses mbedtls PBKDF2-HMAC-SHA256 and the hardware RNG.
 // No default users and no built-in secrets exist anywhere in the firmware.
+// A failed or refused hash is never an "accepted" or "rejected" password: callers must propagate it (fail closed).
+enum class CryptoResult : uint8_t { Ok, Busy, Failed };
 class PasswordHasher {
 public:
     virtual ~PasswordHasher() = default;
-    virtual void hash(const uint8_t salt[16], const char* password, uint8_t out[32]) = 0;
+    virtual CryptoResult hash(const uint8_t salt[16], uint32_t iterations, const char* password, uint8_t out[32]) = 0;
 };
 class RandomSource {
 public:
@@ -41,7 +43,7 @@ public:
 
 class AuthService {
 public:
-    AuthService(PasswordHasher& h, RandomSource& r) : hasher_(h), rng_(r) {}
+    AuthService(PasswordHasher& h, RandomSource& r, uint32_t iterations = 10000) : hasher_(h), rng_(r), iterations_(iterations) {}
     // Provisioning (not exposed through the API in M6a). Name 1..15 of [A-Za-z0-9_.-], password 8..64 printable.
     Status addUser(const char* name, const char* password, Role role);
     // Ok: token (33 bytes incl NUL), role. InvalidPayload bad credentials; Busy = rate limited; StorageError = no entropy / full.
@@ -51,9 +53,9 @@ public:
     Role check(const char* token, uint32_t now);
     size_t userCount() const { return userCount_; }
 private:
-    struct User { char name[kUserNameMax + 1]; Role role; uint8_t salt[16]; uint8_t hash[32]; };
+    struct User { char name[kUserNameMax + 1]; Role role; uint8_t version; uint32_t iterations; uint8_t salt[16]; uint8_t hash[32]; };
     struct Session { bool used; char token[33]; Role role; uint32_t lastMs; };
-    PasswordHasher& hasher_; RandomSource& rng_;
+    PasswordHasher& hasher_; RandomSource& rng_; uint32_t iterations_;
     User users_[kMaxUsers]; size_t userCount_ = 0;
     Session sessions_[kMaxSessions] = {};
     uint8_t fails_ = 0; uint32_t lockedAt_ = 0; bool locked_ = false;

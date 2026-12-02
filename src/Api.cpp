@@ -28,7 +28,9 @@ Status AuthService::addUser(const char* name, const char* password, Role role) {
     memset(&u, 0, sizeof u);
     strcpy(u.name, name); u.role = role;
     if (!rng_.fill(u.salt, sizeof u.salt)) return Status::StorageError;
-    hasher_.hash(u.salt, password, u.hash);
+    u.version = 1; u.iterations = iterations_;
+    const CryptoResult cr = hasher_.hash(u.salt, u.iterations, password, u.hash);
+    if (cr != CryptoResult::Ok) { memset(&u, 0, sizeof u); return cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; }
     ++userCount_;
     return Status::Ok;
 }
@@ -43,7 +45,8 @@ Status AuthService::login(const char* name, const char* password, uint32_t now, 
     for (size_t i = 0; i < userCount_; ++i) if (name && strcmp(users_[i].name, name) == 0) u = &users_[i];
     static const uint8_t kDummySalt[16] = {0};
     uint8_t h[32];
-    hasher_.hash(u ? u->salt : kDummySalt, password ? password : "", h);
+    const CryptoResult cr = hasher_.hash(u ? u->salt : kDummySalt, u ? u->iterations : iterations_, password ? password : "", h);
+    if (cr != CryptoResult::Ok) { memset(h, 0, sizeof h); return cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; } // never counted as a wrong password
     const bool ok = u && ctEqual(h, u->hash, 32);
     if (!ok) {
         if (++fails_ >= kLoginFailLimit) { locked_ = true; lockedAt_ = now; }

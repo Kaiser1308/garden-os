@@ -1,0 +1,26 @@
+# Security and provisioning decisions (approved by the owner, 2026-12-02)
+
+Scope: M6b-2 (crypto adapters) and the decisions that bind later milestones (Wi-Fi, provisioning, HTTP). Only the crypto adapters exist in firmware today; none of the network items below are implemented yet.
+
+## Cryptography (implemented in M6b-2)
+- Password hashing: **PBKDF2-HMAC-SHA256 via mbedTLS** (`mbedtls_pkcs5_pbkdf2_hmac_ext`); no hand-written primitives. Unique 16-byte salt per account, 32-byte output, a **hash version (1)** and the **iteration count stored per account** so it can be raised later. Bounds enforced: 1 000 <= iterations <= 200 000.
+- **Iteration count is provisional (10 000): it has NOT been benchmarked on real ESP32 hardware.** Use the serial command `cryptobench N` on the board (needs an owner-approved upload) and record the result in docs/ROADMAP.md before relying on it. Emulator timings are not representative (20 000 iterations took ~25 s under QEMU).
+- `PasswordHasher::hash` returns `CryptoResult {Ok, Busy, Failed}`. A failed or busy hash is never treated as accepted or as a wrong password: no account is created, no session is issued, no failed-login counter is incremented.
+- Randomness: `ConditionedRandom` = health-checked hardware noise -> mbedTLS CTR_DRBG. It **fails closed** when no true-entropy source is active, when the stuck-source tests trip (repetition count, per-window histogram; sticky until reboot), or when the DRBG errors. Output buffers are zeroed on failure.
+- Espressif's RNG is a true RNG only while an entropy source is active (RF subsystem, or `bootloader_random`). Wi-Fi is not running yet, so `bootloader_random_enable()` is used; call `EspRawEntropy::rfStarting()` immediately before Wi-Fi/BT/ADC start and `rfStopped()` after.
+- Session tokens: 16 random bytes (128 bit) as 32 hex characters, compared in constant time.
+- The health tests only detect a dead or stuck source. They are **not** an entropy certification. The emulator's RNG says nothing about the physical entropy of a real ESP32.
+
+## Isolation from the safety path
+- Hashing runs on a dedicated FreeRTOS worker pinned to core 0 at priority 1 (the Arduino loop runs on core 1): one job at a time, **no queue**; a second request is answered Busy. The hasher **refuses (Failed) when called from the loop task**, so expensive verification can never delay irrigation deadlines, emergency STOP or the watchdog feed.
+- A timed-out job keeps the worker marked busy until it really finishes; its result is discarded and the password copy is wiped.
+- Requirement for M6c: the HTTP server must run in its own task, and every call into `ApiService`/`ConfigManager`/`TaskManager` from that task must be serialized with the loop (message queue or mutex). `ConditionedRandom` and `ApiService` are not thread-safe today.
+- Verified in simulation only: scenario 10 shows STOP closing the valve while a PBKDF2 job runs on the worker.
+
+## Wi-Fi and provisioning (decisions for later milestones; NOT implemented)
+- Station mode only by default. No automatic open access point. No cloud, UPnP or public port forwarding.
+- First provisioning only over physically accessed USB Serial while outputs are locked. Credentials are never echoed and never stored in logs, source code or GitHub.
+- Wi-Fi configuration lives in its own NVS namespace. Application passwords are stored only as salted hashes. No default accounts or passwords.
+- Reconnection must be non-blocking. The HTTP server starts only after successful initialization **and** secure provisioning.
+- HTTP is plain, **unencrypted** transport: trusted LAN only, never exposed to the Internet. Anyone on that LAN can sniff tokens and passwords.
+- Flash encryption and eFuse burning are not enabled and need explicit owner approval. Until then, NVS contents (including Wi-Fi credentials and password hashes) are readable from the flash chip by anyone with physical access.

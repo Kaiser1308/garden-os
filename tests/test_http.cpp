@@ -12,9 +12,9 @@ struct LStore : LockStore { bool locked = false, has = false;
     bool save(bool l) override { locked = l; has = true; return true; } };
 struct Stop : StopInput { bool asserted() override { return false; } };
 struct Wdt : HardwareWatchdog { void feed() override {} };
-struct FakeHash : PasswordHasher { void hash(const uint8_t salt[16], const char* pw, uint8_t out[32]) override { // TEST ONLY
+struct FakeHash : PasswordHasher { CryptoResult mode = CryptoResult::Ok; CryptoResult hash(const uint8_t salt[16], uint32_t, const char* pw, uint8_t out[32]) override { if (mode != CryptoResult::Ok) return mode; // TEST ONLY
     uint32_t h = 2166136261u; for (int i = 0; i < 16; ++i) h = (h ^ salt[i]) * 16777619u; for (const char* p = pw; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
-    for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } } };
+    for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } return CryptoResult::Ok; } };
 struct Rng : RandomSource { uint32_t x = 99; bool fill(uint8_t* o, size_t n) override { for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
 struct Env {
     Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st};

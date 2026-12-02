@@ -47,6 +47,8 @@ Nguồn sự thật cho GPIO là `channelGpio()` trong `src/Config.cpp` và `pin
 | 05_emergency_stop | `stop`, `!` (kể cả giữa dòng) tắt ngay, khóa lại |
 | 06_reset_no_replay | `reboot` khi đang tưới: boot lại LOCKED, chân = 0, không chạy lại |
 | 07_config_persists_across_reboot | cấu hình NVS (2 khu, revision 5) còn nguyên sau `reboot`, không tạo lại; vẫn boot LOCKED |
+| 09_crypto_selftest | mbedTLS PBKDF2 known-answer self-test (3 vectors) passes on the worker task; boot stays LOCKED. The RNG line in the log is an emulator value, not evidence of entropy |
+| 10_crypto_does_not_block_stop | PBKDF2 benchmark runs off the loop: STOP answers and closes the valve while it computes |
 | 08_fault_lock_persists | `fault` ghi khóa lỗi bền; sau `reboot` `unlock` bị từ chối (SAFETY_FAULT) cho tới khi `clearfault` rồi `unlock` |
 
 Chưa đo độ trễ dừng: runner hiện chỉ kiểm tra mức chân sau khi chờ ~50 ms, không có dấu thời gian chính xác; phép đo thực tế vẫn cần bàn thử thật.

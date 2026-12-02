@@ -1,0 +1,26 @@
+name: '10 PBKDF2 benchmark runs off the loop: STOP still answers and closes the valve while it computes'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'CRYPTO init=OK'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 30\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - write-serial: "cryptobench 20000\n"
+  - wait-serial: 'CRYPTO_BENCH started'
+  - write-serial: "stop\n"
+  - wait-serial: 'OK stopped'
+  - delay: 100ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - wait-serial: 'CRYPTO_BENCH iterations=20000'
+  - write-serial: "status\n"
+  - wait-serial: 'zone=-'
