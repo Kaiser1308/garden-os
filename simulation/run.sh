@@ -19,5 +19,9 @@ if ! curl -fsS -o /dev/null "$URL/health" 2>/dev/null; then
     sleep 5
   done
 fi
-echo "NOTE: simulating the PlatformIO binary of env esp32dev_sim (160 MHz); the 240 MHz production env is built but not simulated (see docs/SIMULATION.md)."
+# SIM_ENV selects which PlatformIO env binary is simulated (default esp32dev_sim). SIM_ENV=esp32dev runs the exact 240 MHz production binary,
+# which is a KNOWN FAIL in Velxio QEMU (Issue #3, docs/SIMULATION.md); use it only to reproduce that blocker.
+SIM_ENV=${SIM_ENV:-esp32dev_sim}
+export GARDEN_BUILD_DIR=${GARDEN_BUILD_DIR:-.pio/build/$SIM_ENV}
+echo "NOTE: simulating the PlatformIO binary of env $SIM_ENV ($GARDEN_BUILD_DIR). The 240 MHz production env esp32dev is built but only esp32dev_sim (160 MHz) passes (see docs/SIMULATION.md)."
 node simulation/velxio/run.mjs "$@"

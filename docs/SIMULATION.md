@@ -28,6 +28,14 @@ Lệnh: `pio run -e esp32dev_sim && node simulation/velxio/run.mjs` (mặc đị
 
 `[env:esp32dev_sim]` chỉ khác `esp32dev` ở `f_cpu` (160 MHz); watchdog, PSRAM và guard `GARDEN_LED_PROTOTYPE` giữ nguyên. **Không nạp env này lên board thật**; binary phần cứng vẫn là `esp32dev` (240 MHz), nên binary mô phỏng không trùng byte với binary phần cứng: báo cáo phải ghi rõ env nào được mô phỏng. `pio run` (không `-e`) dựng cả hai env.
 
+### Binary production `esp32dev` (240 MHz): blocker tái lập được (Issue #3, kiểm 2026-12-02, commit 7c95b0a)
+- **Kết quả: FAIL (blocker), không phải PASS.** Binary `esp32dev` chạy trong Velxio QEMU boot tới dòng `GARDEN_OS_BOOT state=LOCKED outputs=OFF` và `WDT add=0 subscribed=1`, rồi panic ngay: `Guru Meditation Error: Core / panic'ed (Cache error). Cache disabled but cached memory region accessed`, EXCCAUSE 0x7, cả hai lõi; runner báo `SIM FAIL 01_safe_boot: timeout waiting for serial "LOCKED"` (exit 1). Dòng `ELF file SHA256: afe50d09f` trong panic khớp `.pio/build/esp32dev/firmware.elf`, xác nhận đúng binary này được nạp.
+- Lệnh tái lập: `pio run -e esp32dev && SIM_ENV=esp32dev sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` (hoặc `GARDEN_BUILD_DIR=.pio/build/esp32dev node simulation/velxio/run.mjs simulation/scenarios/01_safe_boot.test.yaml`). Log: `simulation/out/01_safe_boot.velxio.serial.log`.
+- Hash (sha256): `esp32dev/firmware.factory.bin` 10bc3af0ac41e680baf579cd7632a45fc387e1a31a3f410c669c142ba66f7e94; `esp32dev/firmware.elf` afe50d09f76741c7ed89657a8b274d84aaa51da769f70309c7fd17f2beb11026; `esp32dev_sim/firmware.factory.bin` 1fbe24eab074cdc42b0d31ff992436bf6052300af526e3fe052ab260fd1767f9; `esp32dev_sim/firmware.elf` 41a2af81cd8e02c5c33ec819ae3fb63ddd1f9ee89f3d31e12635431300779666. Môi trường: pioarduino 55.03.39 (Arduino-ESP32 3.3.9, IDF 5.5.4), Velxio image `ghcr.io/davidmonterocrespo24/velxio@sha256:b224e20282c676bf7622c95cc710e6eabe9bc01341c891c87564035bcc060cd8` (tag :master tại thời điểm chạy).
+- Khác biệt duy nhất giữa hai env là `board_build.f_cpu` (240 MHz so với 160 MHz); cùng mã nguồn, cờ, thư viện. Cơ chế nội bộ QEMU vẫn là giả thuyết (xem trên).
+- **Khoảng trống phủ (coverage gap):** logic firmware chạy ở 240 MHz chưa từng được mô phỏng; mô phỏng `esp32dev_sim` 11/11 PASS là *tương đương nguồn / khác cấu hình xung nhịp*, KHÔNG phải "binary chính xác". Bù bằng: host unit 142 case (logic), kiểm thử bàn thử LED trên board thật (Issue #14, chưa thực hiện) cho binary 240 MHz. Chưa thử emulator khác (Espressif QEMU, PICSimLab); không thay đổi watchdog production để né lỗi.
+- **Quyết định thuộc chủ sở hữu:** (a) ghim `esp32dev` về 160 MHz để binary mô phỏng = binary nạp board (đổi hiệu năng/điện năng; cần đo PBKDF2/Wi-Fi), hoặc (b) giữ 240 MHz và chấp nhận khoảng trống trên. Mặc định giữ (b) cho đến khi có quyết định.
+
 ## Bảng pin mapping
 | Chức năng | Chân ESP32 | Nối tới | Dây (màu trong sơ đồ) |
 |---|---|---|---|
