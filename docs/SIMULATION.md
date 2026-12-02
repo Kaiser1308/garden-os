@@ -36,6 +36,23 @@ Lệnh: `pio run -e esp32dev_sim && node simulation/velxio/run.mjs` (mặc đị
 - **Khoảng trống phủ (coverage gap):** logic firmware chạy ở 240 MHz chưa từng được mô phỏng; mô phỏng `esp32dev_sim` 11/11 PASS là *tương đương nguồn / khác cấu hình xung nhịp*, KHÔNG phải "binary chính xác". Bù bằng: host unit 142 case (logic), kiểm thử bàn thử LED trên board thật (Issue #14, chưa thực hiện) cho binary 240 MHz. Chưa thử emulator khác (Espressif QEMU, PICSimLab); không thay đổi watchdog production để né lỗi.
 - **Quyết định thuộc chủ sở hữu:** (a) ghim `esp32dev` về 160 MHz để binary mô phỏng = binary nạp board (đổi hiệu năng/điện năng; cần đo PBKDF2/Wi-Fi), hoặc (b) giữ 240 MHz và chấp nhận khoảng trống trên. Mặc định giữ (b) cho đến khi có quyết định.
 
+## Runner Velxio: bất biến, báo cáo, cổng CI (Issue #4)
+**Kết quả có 3 trạng thái:** PASS (exit 0), FAIL (exit 1: chạy được nhưng sai, emulator rớt/crash, vi phạm bất biến, quá thời gian), **BLOCKED** (exit 2: không chạy được, ví dụ thiếu Docker/Node/pio, không kết nối được emulator, thiếu firmware; *không chứng minh gì*, không phải PASS).
+
+**Bất biến kiểm tra liên tục (mỗi sự kiện, không chỉ ở bước `expect-pin`):** (1) loại trừ lẫn nhau GPIO25/26, (2) cạnh lên không có lệnh serial nào trong 5 s trước đó = xung bất thường, (3) chân chưa quan sát = UNKNOWN, (4) emulator ngắt kết nối / báo `crash` / báo `error` giữa chừng = FAIL, (5) độ trễ dừng ≤ 1500 ms, (6) giới hạn thời gian kết nối (10 s), từng bước (60 s) và cả kịch bản (300 s); SIGINT/SIGTERM dừng emulator sạch. Mọi chuyển trạng thái chân được ghi kèm ms trong `simulation/out/<kịch bản>.velxio.serial.log`.
+
+**Báo cáo:** `simulation/out/report.json` và `report.txt` (trạng thái từng kịch bản, lý do, commit + cây bẩn hay không, sha256 ảnh flash 4 MB và `firmware.factory.bin`, image ID của container, phiên bản Node, độ dài xung, độ trễ dừng, sha256 từng log). Không chứa biến môi trường, token hay bí mật.
+
+**Tự kiểm tra runner (không cần Docker):** `node --test simulation/test/runner.test.mjs` (16 test với emulator giả, gồm test âm: chân UNKNOWN, rớt kết nối, crash, hai van cùng HIGH, xung bất thường, dừng chậm, timeout, không kết nối được = BLOCKED). Đã thử đột biến: bỏ kiểm UNKNOWN / bỏ phát hiện ngắt kết nối / bỏ kiểm bất biến thì test tương ứng FAIL.
+
+**Container:** `simulation/run.sh` ghim ảnh theo digest, chỉ gán cổng `127.0.0.1:3080` (không mở ra LAN), dùng named volume (`velxio-data`, `-arduino15`, `-arduino`, `-ccache`, `-build`) để cache lõi/biên dịch sống qua việc tạo lại container, kiểm tra Node >= 22, pio, Docker. Container cũ sai ảnh/cổng bị từ chối với BLOCKED; `VELXIO_RECREATE=1` mới thay thế (volume ẩn danh cũ được giữ nguyên, không xóa). Biến: `VELXIO_CONTAINER`, `VELXIO_PORT`, `VELXIO_IMAGE`, `SIM_ENV`. Chạy lại offline: sau lần đầu (ảnh Docker + gói PlatformIO đã cache) không cần Internet; chưa được kiểm chứng khi ngắt mạng thật. Không dùng dịch vụ mô phỏng có quota (đã bỏ Wokwi).
+
+**Windows:** dùng WSL2 (Ubuntu) với Docker Desktop bật tích hợp WSL; trong WSL cài `pipx install platformio`, Node 22 (nvm), rồi `sh simulation/run.sh` từ thư mục repo. Cổng 3080 chỉ ở loopback; trình duyệt Windows thường vẫn truy cập được `http://127.0.0.1:3080` qua chuyển tiếp localhost của WSL2 (chưa kiểm chứng trên Windows trong phiên này).
+
+**CI (`.github/workflows/ci.yml`):** mỗi push/PR chạy host test + tự kiểm tra runner và build `esp32dev` + `esp32dev_sim` (kèm sha256). Mô phỏng chỉ chạy khi kích hoạt tay (`workflow_dispatch`, `simulation=true`); BLOCKED làm job fail (không bao giờ xanh), `summary` ghi "NOT RUN" cho mô phỏng và "NOT PERFORMED" cho bàn thử/thủy lực. Workflow chưa được chạy trên GitHub trong phiên này (chỉ kiểm cú pháp YAML cục bộ); cần xác nhận ở lần push đầu.
+
+**Việc của chủ sở hữu:** token Wokwi từng lộ (theo Issue #4) phải được thu hồi/xoay ở tài khoản Wokwi nếu chưa làm. Kiểm tra lịch sử git cục bộ (`git log --all -p`) không thấy chuỗi dạng token `wok_...`, nhưng không kiểm được nơi khác (chat, log CI cũ).
+
 ## Bảng pin mapping
 | Chức năng | Chân ESP32 | Nối tới | Dây (màu trong sơ đồ) |
 |---|---|---|---|
@@ -64,7 +81,7 @@ Nguồn sự thật cho GPIO là `channelGpio()` trong `src/Config.cpp` và `pin
 | 11_provisioning_serial | USB-serial provisioning (Wi-Fi staging, admin account via worker PBKDF2) persists across reboot, is refused while unlocked, rejects bad input; the network task starts (state=connecting). Wi-Fi/HTTP themselves are not simulated |
 | 08_fault_lock_persists | `fault` ghi khóa lỗi bền; sau `reboot` `unlock` bị từ chối (SAFETY_FAULT) cho tới khi `clearfault` rồi `unlock` |
 
-Chưa đo độ trễ dừng: runner hiện chỉ kiểm tra mức chân sau khi chờ ~50 ms, không có dấu thời gian chính xác; phép đo thực tế vẫn cần bàn thử thật.
+Độ trễ dừng: runner ghi từ lúc gửi `stop`/`!` tới lúc GPIO xuống LOW (thời gian của đồng hồ emulator + WebSocket, ~7–9 ms trong lần chạy 2026-12-02) vào `report.json`; giới hạn kiểm tra 1500 ms (`MAX_STOP_LATENCY_MS`). Đây là số mô phỏng, KHÔNG phải độ trễ lệnh→GPIO→relay thật (cần bàn thử, Issue #1/#14).
 
 ## Hướng dẫn lắp từng dây (người mới)
 ### A. Bàn thử THẬT (chỉ LED) — hình `docs/wiring/bench_led_wiring.svg`
@@ -82,8 +99,8 @@ Chỉ là sơ đồ mô phỏng/tham chiếu; **không lắp relay thật nếu 
 
 ## Giới hạn đã biết / blocker
 - Trạng thái chạy mô phỏng (Velxio, 2026-12-02): 11/11 PASS trên binary PlatformIO `esp32dev_sim` (xem README, docs/ROADMAP.md). Wokwi đã bị loại bỏ (hết quota gói miễn phí; thay bằng công cụ tự host).
-- Mô phỏng chạy gần thời gian thực (kịch bản 03 mất ~63 s). Runner đọc mức chân từ sự kiện `gpio_change`; chân chưa từng đổi được coi là 0.
+- Mô phỏng chạy gần thời gian thực (kịch bản 03 mất ~63 s). Runner theo dõi mọi sự kiện `gpio_change` kèm dấu thời gian; chân chưa từng được quan sát là **UNKNOWN** (không còn coi là 0): `expect-pin` trên chân UNKNOWN báo FAIL sau tối đa 1,5 s chờ.
 - `reboot` là reset phần mềm, không thay thế kiểm thử mất điện/brown-out. Mô phỏng NVS là flash ảo, không chứng minh độ bền ghi hay mất điện giữa chừng.
 - Phát hiện nhờ mô phỏng: tràn stack của loop task khi tạo cấu hình lần đầu (nay `SET_LOOP_TASK_STACK_SIZE(16 KB)`, còn trống tối thiểu ~10.8 KB trong mô phỏng; lệnh `stack` in giá trị này, phải đo lại trên phần cứng).
-- Velxio là dự án bên thứ ba (AGPLv3, giấy phép thương mại riêng cho SaaS/đóng); chỉ dùng cục bộ cho kiểm thử. Ảnh `:master` không ghim phiên bản: ghim digest sau khi ổn định.
+- Velxio là dự án bên thứ ba (AGPLv3, giấy phép thương mại riêng cho SaaS/đóng); chỉ dùng cục bộ cho kiểm thử. Ảnh được **ghim theo digest** trong `simulation/run.sh` (cập nhật có chủ đích, chạy lại toàn bộ kịch bản rồi ghi digest mới ở đây).
 - Kịch bản dùng `expect-pin` trên ESP32 (chân 25/26), không đọc trực tiếp LED; LED/relay là kiểm tra trực quan.

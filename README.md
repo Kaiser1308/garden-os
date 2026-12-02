@@ -21,8 +21,9 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 |---|---|---|---|
 | Host unit | `sh tests/run.sh` | **PASS 142 case / 11 suite** (11 engine, 26 config, 30 tasks, 14 budget, 11 safety, 11 storage, 7 persist, 12 api, 6 http, 8 crypto, 6 gateway); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
 | Build ESP32 | `pio run` (dựng `esp32dev` và `esp32dev_sim`) | **PASS** cả hai env; RAM 26.7%, Flash 76.2% (998208 / 1310720 B) | Flash còn ít chỗ |
-| Mô phỏng, binary PlatformIO `esp32dev_sim` (160 MHz) | `sh simulation/run.sh` | **PASS 11/11** | Không mô phỏng Wi-Fi/HTTP |
+| Mô phỏng, binary PlatformIO `esp32dev_sim` (160 MHz) | `sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 11/11** với runner mới (chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
 | Mô phỏng, binary production `esp32dev` (240 MHz) | `SIM_ENV=esp32dev sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` | **FAIL (blocker tái lập, Issue #3)**: panic "Cache disabled but cached memory region accessed" ngay sau boot | Binary mô phỏng ≠ binary nạp board; xem docs/SIMULATION.md |
+| Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs` | **PASS 16/16** (gồm test âm; đã thử đột biến) | Không cần Docker |
 | Bàn thử LED / phần cứng thật | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
 | Thủy lực | thủ công | **CHƯA THỰC HIỆN** | Issue #14 |
 

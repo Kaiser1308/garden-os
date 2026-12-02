@@ -11,7 +11,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP chưa gắn (main.cpp dùng NoStopInput) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
 | #2 DS3231/NTP + ngân sách ngày bền | P0 | Chưa gắn: main.cpp dùng NullClock, không attach Budget | không |
 | #3 Binary PlatformIO / emulator | P0 | Một phần: `esp32dev_sim` 11/11 PASS; binary production `esp32dev` (240 MHz) **FAIL tái lập được** (panic ngay sau boot, hash + lệnh trong docs/SIMULATION.md); fallback = esp32dev_sim + host test; chờ chủ sở hữu chọn 160 MHz hay chấp nhận khoảng trống | quyết định của chủ sở hữu |
-| #4 Runner Velxio + cổng CI | P1 | Chưa làm: chưa ghim digest, chưa bind 127.0.0.1, chưa có UNKNOWN/BLOCKED chặt, chưa có CI | không (tốt nhất sau #3) |
+| #4 Runner Velxio + cổng CI | P1 | Hầu hết xong (nhánh feat/4-harden-velxio-runner): ảnh ghim digest, loopback, UNKNOWN pin, bất biến liên tục, độ trễ dừng, PASS/FAIL/BLOCKED + report.json, 16 test runner, workflow CI; **chưa chạy workflow trên GitHub**, chưa kiểm offline thật, owner xoay token Wokwi | không |
 | #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); chưa benchmark trên board | không |
 | #6 HTTP + LAN | P1 | Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng | #5 (benchmark) cho nghiệm thu |
 | #7 Automation CRUD + system API | P1 | Chưa làm | #2 (clock), #6 |

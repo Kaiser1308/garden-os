@@ -1,0 +1,89 @@
+# CI gates for Garden OS. Results are reported per category and never merged: host tests, ESP32 build, runner self-test run on every push/PR;
+# the Velxio simulation is OPT-IN (workflow_dispatch) because it needs Docker plus a ~GB emulator image. A skipped simulation is shown as
+# "NOT RUN" in the summary, and a simulation that could not start is BLOCKED (job fails): neither is ever reported as PASS.
+# Simulation never replaces LED-bench or hydraulic acceptance. No hosted-simulator account, token or quota is used. No secrets are required.
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      simulation:
+        description: 'Also run the Velxio simulation (opt-in)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ libssl-dev
+      - name: Host unit tests (ASan+UBSan)
+        run: sh tests/run.sh
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Simulation runner self-test (fake emulator, negative tests)
+        run: node --test simulation/test/runner.test.mjs
+  firmware-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio==6.2.0
+      - name: Build production and sim-only envs
+        run: pio run -e esp32dev -e esp32dev_sim
+      - name: Record artifact hashes
+        run: sha256sum .pio/build/esp32dev/firmware.bin .pio/build/esp32dev_sim/firmware.factory.bin | tee "$GITHUB_STEP_SUMMARY"
+  simulation:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.simulation }}
+    runs-on: ubuntu-latest
+    needs: [host-tests, firmware-build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio==6.2.0
+      - name: Velxio simulation (PASS / FAIL / BLOCKED)
+        run: |
+          set +e
+          sh simulation/run.sh
+          code=$?
+          [ -f simulation/out/report.txt ] && cat simulation/out/report.txt >> "$GITHUB_STEP_SUMMARY"
+          case $code in
+            0) echo "SIMULATION PASS (simulation only, not hardware)" >> "$GITHUB_STEP_SUMMARY" ;;
+            2) echo "::error::SIMULATION BLOCKED: nothing was proven"; echo "SIMULATION BLOCKED: nothing was proven" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::SIMULATION FAIL" ;;
+          esac
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulation-report
+          path: simulation/out/
+          if-no-files-found: ignore
+  summary:
+    if: always()
+    needs: [host-tests, firmware-build]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          {
+            echo "| Category | Result |"; echo "|---|---|"
+            echo "| Host unit + runner self-test | ${{ needs.host-tests.result }} |"
+            echo "| ESP32 build | ${{ needs.firmware-build.result }} |"
+            echo "| Velxio simulation | NOT RUN here unless dispatched with simulation=true (see its own job) |"
+            echo "| LED bench / hydraulic | NOT PERFORMED (manual, owner) |"
+          } >> "$GITHUB_STEP_SUMMARY"
