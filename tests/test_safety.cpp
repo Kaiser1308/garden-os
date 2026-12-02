@@ -153,7 +153,9 @@ int main() {
       assert(!x.s.stopActive());
       x.stop.down = true; assert(x.s.stopActive()); // live read, no poll needed
       x.stop.down = false; assert(x.s.stopActive() && x.s.stopLatched()); // a STOP seen by stopActive() is latched (M1)
-      assert(x.s.rearm(5) == Status::Ok && !x.s.stopActive());
+      x.s.enforceStop(3); assert(x.e.state() == State::Locked);             // the latch alone locks the engine
+      assert(x.s.rearm(5) == Status::Ok && !x.s.stopActive() && x.e.state() == State::Locked); // rearm never unlocks
+      assert(x.s.unlock(6) == Status::Ok);                                     // explicit unlock before any new start
       assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 10, id) == Status::Ok && x.f.on[0]);
       const int feeds = x.wdt.feeds;
       x.stop.down = true; x.s.enforceStop(20);
@@ -185,5 +187,15 @@ int main() {
       assert(x.s.rearm(30) == Status::Ok && x.e.state() == State::Locked);   // rearm never unlocks
       assert(x.s.unlock(40) == Status::Ok && !x.q.running() && !x.f.on[0] && !x.f.on[1]); // and nothing resumes
       PASS("STOP seen only via stopActive() stays latched after release; next pass locks and flushes"); }
+    { Env x; uint32_t id; assert(x.s.unlock(1) == Status::Ok && x.e.state() != State::Locked && !x.q.running());
+      x.stop.down = true; assert(x.s.stopActive()); // idle, nothing running: STOP seen only via stopActive()
+      x.stop.down = false;                          // released before the loop's next pass
+      x.s.poll(20);
+      assert(x.e.state() == State::Locked && x.s.stopLatched()); // the latch alone locks, no output needs to be active
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 25, id) == Status::SystemLocked && !x.f.on[0]);
+      assert(x.s.rearm(30) == Status::Ok && x.e.state() == State::Locked);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 35, id) == Status::SystemLocked && !x.f.on[0]); // still locked until unlock
+      assert(x.s.unlock(40) == Status::Ok && x.q.enqueue(x.z1, 10, TaskSource::Manual, 45, id) == Status::Ok);
+      PASS("idle: a latch set via stopActive() locks the engine on the next pass; release -> rearm -> unlock"); }
     printf("%d passed\n", count);
 }
