@@ -2,7 +2,7 @@
 
 Status 2026-12-02 (commit 01d4fda): M0–M3 host-tested; M4a/M4b safety + M5a/M5b storage host-tested; M5c boot wiring in firmware (supervisor, queue, scheduler, NVS config/schedule/lock stores, task watchdog) verified in simulation; M6a API service, M6b-1 HTTP parser, M6b-2 crypto adapters, M6c gateway/provisioning/network task done at host + build + simulation level. Latest verified (2026-12-02, Issue #1 branch): `pio run -e esp32dev` PASS, simulation 13/13 PASS (esp32dev binary, 160 MHz; includes physical STOP scenarios 12/13; simulation only, no Wi-Fi/HTTP; older 11/11 esp32dev_sim figures below are historical). Physical STOP GPIO34 is now read in firmware (bench-only, fail-closed, never auto-resumes; not measured on hardware). Not attached in firmware: RTC/NTP and daily budget. No hardware or hydraulic trials. The per-milestone reports below are historical (written at the time; later notes supersede them).
 
-## Issue map và thứ tự phụ thuộc (cập nhật 2026-12-02)
+## Issue map và thứ tự phụ thuộc (cập nhật 2026-12-03)
 
 Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README, mục "Ma trận kiểm thử"). "Một phần" nghĩa là có code/host test nhưng tiêu chí chấp nhận của issue chưa đạt; issue vẫn mở.
 
@@ -10,8 +10,8 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 |---|---|---|---|
 | #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
 | #2 DS3231/NTP + ngân sách ngày bền | P0 | Chưa gắn: main.cpp dùng NullClock, không attach Budget | không |
-| #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 giữ mở | số đo bàn thử LED (chủ sở hữu) |
-| #4 Runner Velxio + cổng CI | P1 | Hầu hết xong (nhánh feat/4-harden-velxio-runner): ảnh ghim digest, loopback, UNKNOWN pin, bất biến liên tục, độ trễ dừng, PASS/FAIL/BLOCKED + report.json, 16 test runner, workflow CI; **chưa chạy workflow trên GitHub**, chưa kiểm offline thật, owner xoay token Wokwi | không |
+| #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 đã đóng; hai mục còn lại chuyển sang #14 | #14 |
+| #4 Runner Velxio + cổng CI | P1 | Đã đóng (2026-12-03): ảnh ghim digest, loopback, bất biến liên tục, PASS/FAIL/BLOCKED + report.json; chủ sở hữu xác nhận đã huỷ token Wokwi. CHƯA kiểm: chạy lại hoàn toàn offline; job mô phỏng `workflow_dispatch` chưa từng chạy trên GitHub | không |
 | #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); chưa benchmark trên board | không |
 | #6 HTTP + LAN | P1 | Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng | #5 (benchmark) cho nghiệm thu |
 | #7 Automation CRUD + system API | P1 | Chưa làm | #2 (clock), #6 |
@@ -23,6 +23,9 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Chưa làm (chỉ có sơ đồ LED + relay ảo) | số đo/ảnh từ chủ sở hữu |
 | #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
+| #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Không mô phỏng được (không tạo được hàng đợi qua serial); chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
+| #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: `Scheduler::onCommitted` (xoá zone / hạ max) vẫn không lưu bền (#18); chưa kiểm mất điện thật, chưa có API lịch | #7, #8 cho phần còn lại |
+| #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Chưa sửa. Đã tái hiện trên host 2026-12-03; firmware hiện chưa có đường tạo lịch | cần cho #7 |
 
 **Thứ tự đề xuất:** #15 → #3 → #4 (đang làm theo yêu cầu chủ sở hữu) → #1/#2 (P0 firmware) → #5/#6 hoàn thiện → #7/#8 → #9/#10 → #11/#12; #13/#14 song song khi chủ sở hữu cung cấp số đo.
 

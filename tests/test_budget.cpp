@@ -67,6 +67,12 @@ int main() {
       x.bs.failSave = true; x.q.stopZone(x.z1, 2000);
       assert(x.b.usedSec(x.z1) == 20 && !x.f.on[0]); // release failed: stays charged
       PASS("failed release keeps the reservation charged"); }
+    { Env x; uint32_t a, b;
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, a) == Status::Ok);
+      assert(x.q.enqueue(x.z2, 10, TaskSource::Manual, 0, b) == Status::Ok);
+      x.q.stopAll(3500);
+      assert(x.b.usedSec(x.z1) == 4 && x.b.usedSec(x.z2) == 0 && !x.f.on[0] && !x.f.on[1]);
+      PASS("stop-all releases unused time and never charges the queued zone"); }
     { Env x; uint32_t id;
       assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, id) == Status::Ok);
       x.q.emergencyStop(1000); assert(x.b.usedSec(x.z1) == 20 && !x.f.on[0]);

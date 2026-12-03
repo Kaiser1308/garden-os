@@ -174,6 +174,16 @@ void TaskManager::stopZone(const char* zoneId, uint32_t now) {
     tick(now);
 }
 
+void TaskManager::stopAll(uint32_t now) {
+    lastNow_ = now;
+    engine_.stop();   // outputs OFF first
+    syncEpoch();      // a pending lock still wins: those tasks stay fully charged
+    if (hasActive_) releaseUnused(active_, now);
+    finishActive(now); // engine is no longer running: Completed if the deadline passed, else ManualStop
+    cancelQueuedWhere(nullptr, false, StopReason::ManualStop);
+    // deliberately no tick()/dispatch(): nothing may energize on the way out of a STOP
+}
+
 void TaskManager::emergencyStop(uint32_t now) {
     lastNow_ = now;
     engine_.lock(); // outputs OFF first; epoch bump makes syncEpoch cancel everything

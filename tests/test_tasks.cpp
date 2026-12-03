@@ -114,6 +114,26 @@ int main() {
       x.q.stopZone(x.z2, 11); assert(!x.q.running() && !x.f.on[1] && x.q.queuedCount() == 0);
       x.q.stopZone("zone_777", 12); // idempotent
       PASS("zone STOP cancels running + matching queued, idempotent"); }
+    { Env x; uint32_t a, b, c; // issue #16: stop-all must never energize the queued zone on its way out
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, a) == Status::Ok);
+      assert(x.q.enqueue(x.z2, 5, TaskSource::Manual, 0, b) == Status::Ok);
+      assert(x.q.queuedCount() == 1 && x.f.energizeCalls == 1); // two zones: one running + one queued is the most there can be
+      x.q.stopAll(10);
+      assert(x.f.energizeCalls == 1 && !x.f.on[0] && !x.f.on[1] && !x.q.running() && x.q.queuedCount() == 0);
+      assert(x.q.find(a)->reason == StopReason::ManualStop && x.q.find(b)->reason == StopReason::ManualStop);
+      x.q.stopAll(11); x.q.tick(12); assert(x.f.energizeCalls == 1 && !x.q.running()); // repeated STOP; nothing resumes
+      assert(x.e.state() == State::Idle); // not a lock: a new explicit START works
+      assert(x.q.enqueue(x.z2, 5, TaskSource::Manual, 13, c) == Status::Ok && x.f.on[1] && x.f.energizeCalls == 2);
+      PASS("stop-all never energizes queued work, does not lock, repeatable"); }
+    { const uint32_t at[] = {19999, 20000, 25000}; // just before, at, and past the running task's deadline
+      for (uint32_t now : at) { Env x; uint32_t a, b;
+        assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, a) == Status::Ok);
+        assert(x.q.enqueue(x.z2, 5, TaskSource::Manual, 0, b) == Status::Ok);
+        x.q.stopAll(now);
+        assert(x.f.energizeCalls == 1 && !x.f.on[0] && !x.f.on[1] && !x.q.running() && x.q.queuedCount() == 0);
+        assert(x.q.find(a)->status == (now < 20000 ? TaskStatus::Cancelled : TaskStatus::Completed));
+        assert(x.q.find(b)->status == TaskStatus::Cancelled); }
+      PASS("stop-all around the deadline never hands over to the next zone"); }
     { Env x; uint32_t a, b;
       assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, a) == Status::Ok);
       assert(x.q.enqueue(x.z2, 5, TaskSource::Manual, 0, b) == Status::Ok);

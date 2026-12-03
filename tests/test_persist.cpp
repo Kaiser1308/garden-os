@@ -6,11 +6,13 @@
 #include <vector>
 using namespace garden;
 struct Mem : BlobStore {
-    std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false;
+    std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false, tornWrite = false;
     bool read(const char* k, uint8_t* b, size_t cap, size_t& len) override {
         auto it = m.find(k); if (it == m.end() || it->second.size() > cap) return false;
         memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return true; }
-    bool write(const char* k, const uint8_t* b, size_t len) override { if (failWrite) return false; m[k].assign(b, b + len); return true; }
+    bool write(const char* k, const uint8_t* b, size_t len) override { if (failWrite) return false;
+        if (tornWrite) { m[k].assign(b, b + len / 2); return false; }
+        m[k].assign(b, b + len); return true; }
 };
 struct Fake : Output { bool on[2] = {false, false}; int energize_ = 0;
     void allOff() override { on[0] = on[1] = false; } bool allInactive() const override { return !on[0] && !on[1]; }
@@ -49,6 +51,30 @@ int main() {
       m2.failWrite = true;
       assert(b.sc.add(ScheduleInput{zz, 0x7F, 360, 10, true}, ss_) == Status::StorageError && b.sc.count() == 0);
       PASS("schedule add fails (and is not applied) when the save fails"); }
+    { Mem m2; char dd[kIdLen], zz[kIdLen], a[kIdLen], c[kIdLen]; // issue #17: delete must be durable or reported as failed
+      { Boot b(m2);
+        b.m.createDevice(DeviceInput{"V", 0, true}, dd); b.m.createZone(ZoneInput{"A", "", "", dd, true, 10, 30, 120, 3}, zz);
+        assert(b.sc.add(ScheduleInput{zz, 0x7F, 360, 10, true}, a) == Status::Ok);
+        assert(b.sc.add(ScheduleInput{zz, 0x7F, 400, 5, true}, c) == Status::Ok);
+        m2.failWrite = true;
+        assert(b.sc.remove(a) == Status::StorageError);
+        assert(b.sc.count() == 2 && b.sc.find(a) && strcmp(b.sc.at(0)->id, a) == 0 && strcmp(b.sc.at(1)->id, c) == 0); // not applied, order kept
+        m2.failWrite = false; }
+      { Boot b(m2); assert(b.sc.count() == 2 && b.sc.find(a) && b.sc.find(c)); // RAM and durable agreed
+        assert(b.sc.remove(a) == Status::Ok && b.sc.count() == 1 && !b.sc.find(a) && b.sc.find(c)); }
+      { Boot b(m2); assert(b.sc.count() == 1 && !b.sc.find(a) && b.sc.find(c)); } // successful delete stays deleted
+      PASS("schedule remove fails (and is not applied) when the save fails; success survives reboot"); }
+    { Mem m2; char dd[kIdLen], zz[kIdLen], a[kIdLen]; // torn write: power lost while the delete record is half written
+      { Boot b(m2);
+        b.m.createDevice(DeviceInput{"V", 0, true}, dd); b.m.createZone(ZoneInput{"A", "", "", dd, true, 10, 30, 120, 3}, zz);
+        assert(b.sc.add(ScheduleInput{zz, 0x7F, 360, 10, true}, a) == Status::Ok);
+        m2.tornWrite = true;
+        assert(b.sc.remove(a) == Status::StorageError && b.sc.find(a));
+        m2.tornWrite = false; }
+      { Boot b(m2); assert(b.sc.count() == 1 && b.sc.find(a)); // A/B: the older valid copy is still there
+        assert(b.sc.remove(a) == Status::Ok); }
+      { Boot b(m2); assert(b.sc.count() == 0); }
+      PASS("torn schedule delete: old copy recovered, retry succeeds"); }
     { Mem m2; Boot b(m2); char dd[kIdLen], zz[kIdLen], ss_[kIdLen];
       b.m.createDevice(DeviceInput{"V", 0, true}, dd); b.m.createZone(ZoneInput{"A", "", "", dd, true, 10, 30, 120, 3}, zz);
       b.sc.add(ScheduleInput{zz, 0x7F, 360, 10, true}, ss_);

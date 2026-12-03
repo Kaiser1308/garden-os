@@ -48,6 +48,7 @@ public:
     // STOP paths never allocate and never depend on queue capacity.
     Status cancelTask(uint32_t taskId, uint32_t now);      // queued -> cancelled; running -> stop
     void stopZone(const char* zoneId, uint32_t now);       // ordinary STOP: running + queued tasks of that zone
+    void stopAll(uint32_t now);                            // ordinary STOP of everything: no lock, never dispatches
     void emergencyStop(uint32_t now);                      // global STOP: lock engine, cancel everything
     void setAutomationPaused(bool paused, uint32_t now);   // pause: cancels queued scheduled, stops scheduled active
     bool automationPaused() const { return paused_; }

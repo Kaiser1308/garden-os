@@ -62,9 +62,14 @@ const Schedule* Scheduler::find(const char* id) const {
 }
 Status Scheduler::remove(const char* id) {
     for (size_t i = 0; i < count_; ++i) if (sameId(s_[i].id, id)) {
+        if (storage_) { // durable first: a failed save leaves the schedule in force, in RAM as on disk
+            ScheduleState st; snapshot(st);
+            for (size_t j = i; j + 1 < count_; ++j) st.s[j] = st.s[j + 1];
+            st.s[--st.count] = Schedule();
+            if (!storage_->save(st)) return Status::StorageError;
+        }
         for (size_t j = i; j + 1 < count_; ++j) s_[j] = s_[j + 1];
         --count_;
-        persist(); // best effort: a stale durable copy is revalidated at boot and can only hold fewer/older entries
         return Status::Ok;
     }
     return Status::ScheduleNotFound;

@@ -105,10 +105,6 @@ const ZoneConfig* zoneForChannel(uint8_t channel) {
     }
     return nullptr;
 }
-void stopAll(uint32_t now) {
-    for (size_t i = 0; i < cfg.zoneCount(); ++i) tasks.stopZone(cfg.zoneAt(i)->id, now);
-    engine.stop();
-}
 const char* startResultName(Status s) {
     switch (s) {
         case Status::Ok: return "OK"; case Status::SystemLocked: return "LOCKED";
@@ -193,8 +189,8 @@ void bootStack() {
     say(msg);
 }
 void command(const char* cmd) {
-    safety.enforceStop(millis()); // physical STOP before any command: stopAll() ticks the queue and must not dispatch a queued zone
-    if (!strcmp(cmd,"stop")) { stopAll(millis()); say("OK stopped"); return; }
+    safety.enforceStop(millis()); // physical STOP before any command: a command that ticks the queue must not dispatch a queued zone
+    if (!strcmp(cmd,"stop")) { tasks.stopAll(millis()); say("OK stopped"); return; }
     if (!strcmp(cmd,"lock")) { tasks.emergencyStop(millis()); say("OK locked"); return; }
     if (!strcmp(cmd,"unlock")) {
         const Status s = safety.unlock(millis());
