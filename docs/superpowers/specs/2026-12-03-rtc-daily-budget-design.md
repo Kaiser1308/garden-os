@@ -67,7 +67,7 @@ Các thay đổi này phải được ghi bền thì đồng hồ mới hợp l�
 
 Giới hạn đã biết: người có cáp USB chỉnh giờ tới rồi lùi lại có thể có thêm một lượt giới hạn ngày. Cơ chế này chống sai sót, không chống phá. Tưới liên tục hơn 10 phút thì giờ hết hợp lệ cho tới khi van nghỉ và đọc lại DS3231.
 
-Driver I2C của ESP-IDF 5.5.4 có thể treo khi bus bị kẹt (espressif/esp-idf#18438), nên firmware kiểm tra dây trước mỗi lần đọc, tự gỡ, và bỏ driver sau mỗi lần lỗi. Chưa thử được trên mô phỏng, cần đo trên board thật.
+Driver I2C của ESP-IDF trước 5.5.5 có thể treo khi bus bị kẹt (espressif/esp-idf#18438; #23 đã nâng lên 5.5.5), nên firmware kiểm tra dây trước mỗi lần đọc, tự gỡ, và bỏ driver sau mỗi lần lỗi. Chưa thử được trên mô phỏng, cần đo trên board thật.
 
 ## Kiểm chứng
 - **Host test:** không có RTC, OSF, I2C lỗi rồi hồi phục, giờ nhảy tới/lùi, reboot, qua nửa đêm, `millis()` tràn, lưu lỗi, kẹt ngày tương lai, `bench` không cho lịch chạy.

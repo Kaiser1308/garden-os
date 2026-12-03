@@ -304,3 +304,7 @@ Separate result lines:
 - **Simulation (historical, superseded by 13/13 on the esp32dev binary, see top status; PlatformIO binary of esp32dev_sim at that time):** 11/11 SIM PASS (new 11: serial provisioning persists across reboot, refused while unlocked, bad input rejected, serial log contains no secrets). The emulator has no usable network: **Wi-Fi association, the listener and any HTTP request are NOT exercised**; the scenario only shows the task starts and reports state=connecting without disturbing the valve logic.
 - **Hardware verification:** NOT performed (Wi-Fi, HTTP serving, reconnect behaviour, RF/entropy interplay, PBKDF2 timing).
 - **Limitations:** see docs/SECURITY.md (M6c notes). Not done: API endpoints for settings/automation (Issue #7), UI hosting (Issue #9), rate limiting per client, TLS.
+
+## Issue #23: ESP-IDF 5.5.5 (2026-12-03)
+- `platformio.ini` now pins pioarduino **55.03.312-1** (Arduino-ESP32 3.3.12 / ESP-IDF 5.5.5) for the I2C driver fix (espressif/esp-idf#18438), checked in the linked library. This replaces 55.03.39.
+- Host 204/204, node 35/35, `pio run -e esp32dev` SUCCESS, Velxio 15/15 on the new artifact (simulation only). Hardware verification: NOT performed.
