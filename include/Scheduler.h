@@ -32,7 +32,8 @@ public:
     // M5b: attach durable storage (optional; null = RAM only). With storage, add/remove succeed only after a durable save,
     // and each due minute is claimed durably BEFORE any task is enqueued (on uncertainty: skip, never repeat).
     void setStorage(ScheduleStorage* st) { storage_ = st; }
-    // Boot: install persisted state as untrusted input (revalidated against current config). Nothing installed on error.
+    // Boot (after setStorage and ConfigManager::restore): install persisted state as untrusted input. Nothing installed on error.
+    // Schedules that only fell behind the config are dropped (zone gone) or disabled (over the zone max), never an error.
     Status restore(const ScheduleState& loaded);
     // weekdayMask bit0 = Monday .. bit6 = Sunday. durationSec 1..zone max (explicit).
     Status add(const ScheduleInput& in, char (&outId)[kIdLen]);
@@ -54,6 +55,8 @@ private:
     bool markerValid_ = false; int64_t marker_ = 0;
     void snapshot(ScheduleState& out) const;
     bool persist();
+    bool reconcile();
+    bool unsaved_ = false; // a reconcile result is in RAM only: retried on the next config commit
     bool haveBase_ = false; int64_t highWater_ = 0; // last evaluated minute key; never goes backwards
 };
 }

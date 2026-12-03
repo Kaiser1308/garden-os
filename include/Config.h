@@ -54,10 +54,12 @@ class IdAllocator {
 public:
     virtual ~IdAllocator() = default;
     virtual bool next(IdKind kind, uint32_t& out) = 0; // false = exhausted/storage failure
+    virtual void raiseTo(IdKind, uint32_t) {}          // n is already in use: never hand out n or anything below it
 };
 class MemoryIdAllocator : public IdAllocator { // volatile; durable counter is M5
 public:
     bool next(IdKind kind, uint32_t& out) override;
+    void raiseTo(IdKind kind, uint32_t n) override { uint32_t& c = counter_[kind == IdKind::Device ? 0 : 1]; if (c < n) c = n; }
 private:
     uint32_t counter_[2] = {0, 0};
 };
@@ -105,6 +107,7 @@ public:
 
     // M5 boot: install a snapshot read from durable storage. Treats it as untrusted: every field, relation, channel
     // and limit is revalidated. Only allowed while the engine is Locked. On any problem nothing is installed.
+    // Also raises the ID counters above every restored ID, in case the counter record was lost or is older.
     Status restore(const ConfigState& loaded);
 
     // Runtime lookup zone -> device -> channel, then the one authoritative engine.

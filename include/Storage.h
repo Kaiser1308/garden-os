@@ -16,11 +16,13 @@
 #include "Scheduler.h"
 namespace garden {
 
+// NotFound = the key was never written. Everything else that is not a full read (I/O error, oversize, store not open) is Error.
+enum class ReadResult : uint8_t { Ok, NotFound, Error };
 // write() true only when durable. A failed/torn write may leave the key partially written (the slot CRC catches it).
 class BlobStore {
 public:
     virtual ~BlobStore() = default;
-    virtual bool read(const char* key, uint8_t* buf, size_t cap, size_t& len) = 0; // false = missing/unreadable
+    virtual ReadResult read(const char* key, uint8_t* buf, size_t cap, size_t& len) = 0;
     virtual bool write(const char* key, const uint8_t* buf, size_t len) = 0;
 };
 
@@ -35,14 +37,17 @@ public:
     RedundantRecord(BlobStore& store, const char* keyBase, uint32_t magic) : store_(store), magic_(magic) {
         snprintf(keyA_, sizeof keyA_, "%s.a", keyBase); snprintf(keyB_, sizeof keyB_, "%s.b", keyBase);
     }
-    // Ok: out filled. Empty: neither slot exists. Corrupt: something exists but nothing valid.
+    // Ok: out filled. Empty: neither slot exists. Corrupt: something exists but nothing valid, or a copy could not be read
+    // (it may be newer than the readable one). A copy with a bad CRC (torn write) falls back to the other copy.
     LoadResult load(uint8_t* out, size_t cap, size_t& len);
     bool save(const uint8_t* data, size_t len);
     uint32_t generation() const { return gen_; }
+    bool damaged() const { return bad_[0] || bad_[1]; } // last load saw a copy that exists but is not valid
 private:
     BlobStore& store_; uint32_t magic_; char keyA_[16], keyB_[16];
     uint32_t gen_ = 0; int newest_ = -1; bool scanned_ = false; // newest_: 0=A, 1=B
-    struct Slot { bool exists, valid; uint32_t gen; size_t len; };
+    bool bad_[2] = {false, false};
+    struct Slot { bool exists, valid, unreadable; uint32_t gen; size_t len; };
     Slot inspect(const char* key, uint8_t* out, size_t cap);
 };
 
@@ -62,6 +67,7 @@ public:
         return rec_.save(buf, sizeof(T));
     }
     uint32_t generation() const { return rec_.generation(); }
+    bool damaged() const { return rec_.damaged(); }
 private:
     RedundantRecord rec_;
 };
@@ -70,18 +76,21 @@ private:
 class DurableConfigStorage : public ConfigStorage {
 public:
     explicit DurableConfigStorage(BlobStore& s) : obj_(s, "cfg", 0x47434647u) {}
-    bool save(const ConfigState& c) override { return obj_.save(c); }
-    // Corrupt => caller must keep outputs locked and require explicit recovery (never auto-format).
-    LoadResult load(ConfigState& c) { return obj_.load(c); }
+    bool save(const ConfigState& c) override { return !blocked_ && obj_.save(c); }
+    // Corrupt => caller must keep outputs locked and require explicit recovery (never auto-format). Saves are refused until a
+    // load succeeds: the config in RAM is then empty and would replace the real one.
+    LoadResult load(ConfigState& c) { const LoadResult r = obj_.load(c); blocked_ = r == LoadResult::Corrupt; return r; }
 private:
+    bool blocked_ = false;
     DurableObject<ConfigState> obj_;
 };
 class DurableScheduleStorage : public ScheduleStorage {
 public:
     explicit DurableScheduleStorage(BlobStore& s) : obj_(s, "sched", 0x47534348u) {}
-    bool save(const ScheduleState& st) override { return obj_.save(st); }
-    LoadResult load(ScheduleState& st) { return obj_.load(st); }
+    bool save(const ScheduleState& st) override { return !blocked_ && obj_.save(st); }
+    LoadResult load(ScheduleState& st) { const LoadResult r = obj_.load(st); blocked_ = r == LoadResult::Corrupt; return r; } // as above
 private:
+    bool blocked_ = false;
     DurableObject<ScheduleState> obj_;
 };
 class DurableBudgetStore : public BudgetStore {
@@ -92,10 +101,11 @@ public:
 private:
     DurableObject<BudgetRecord> obj_;
 };
+// Stricter than the others: the older copy may say "not locked", so any damaged copy means locked until clearFault() saves again.
 class DurableLockStore : public LockStore {
 public:
     explicit DurableLockStore(BlobStore& s) : obj_(s, "lock", 0x474C4F43u) {}
-    LoadResult load(bool& l) override { uint8_t v = 0; const LoadResult r = obj_.load(v); if (r == LoadResult::Ok) { if (v > 1) return LoadResult::Corrupt; l = v == 1; } return r; }
+    LoadResult load(bool& l) override { uint8_t v = 0; const LoadResult r = obj_.load(v); if (r == LoadResult::Ok) { if (v > 1 || obj_.damaged()) return LoadResult::Corrupt; l = v == 1; } return r; }
     bool save(bool l) override { return obj_.save(static_cast<uint8_t>(l ? 1 : 0)); }
 private:
     DurableObject<uint8_t> obj_;
@@ -107,6 +117,7 @@ public:
     explicit DurableIdAllocator(BlobStore& s) : obj_(s, "ids", 0x47494453u) {}
     void begin() { Counters c; const LoadResult r = obj_.load(c); ok_ = r != LoadResult::Corrupt; if (r == LoadResult::Ok) c_ = c; }
     bool next(IdKind kind, uint32_t& out) override;
+    void raiseTo(IdKind kind, uint32_t n) override { uint32_t& c = c_.v[kind == IdKind::Device ? 0 : 1]; if (c < n) c = n; } // made durable by next()
 private:
     struct Counters { uint32_t v[2]; };
     DurableObject<Counters> obj_; Counters c_{{0, 0}}; bool ok_ = false;

@@ -16,7 +16,7 @@ struct LStore : LockStore { bool locked = false, has = false; LoadResult load(bo
 struct Stop : StopInput { bool asserted() override { return false; } };
 struct Wdt : HardwareWatchdog { bool armed() override { return true; } bool feed() override { return true; } };
 struct MemBlob : BlobStore { std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false;
-    bool read(const char* k, uint8_t* b, size_t cap, size_t& len) override { auto it = m.find(k); if (it == m.end() || it->second.size() > cap) return false; memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return true; }
+    ReadResult read(const char* k, uint8_t* b, size_t cap, size_t& len) override { auto it = m.find(k); if (it == m.end()) return ReadResult::NotFound; if (it->second.size() > cap) return ReadResult::Error; memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return ReadResult::Ok; }
     bool write(const char* k, const uint8_t* b, size_t n) override { if (failWrite) return false; m[k].assign(b, b + n); return true; } };
 struct Rng : RandomSource { uint32_t x = 99; bool fill(uint8_t* o, size_t n) override { for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
 

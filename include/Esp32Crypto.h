@@ -46,13 +46,11 @@ public:
     bool waitDone(HashJob& job, uint32_t timeoutMs) override;   // polls with vTaskDelay: only for non-loop tasks
     // Generic async job (self-test / benchmark). fn runs on the worker; poll your own completion flag from the loop.
     bool startFn(void (*fn)(void*), void* ctx);
-    bool busy() const { return busy_; }
 private:
     static void taskMain(void* self);
-    void* task_ = nullptr; void* wake_ = nullptr;
-    volatile bool busy_ = false;
-    void (*fn_)(void*) = nullptr; void* ctx_ = nullptr;
-    HashJob* job_ = nullptr; PasswordHasher* inner_ = nullptr;
+    void* task_ = nullptr;
+    WorkerSlot slot_;             // callers run on different tasks and cores
+    bool wakeIf(bool accepted);
 };
 
 class LoopTaskGuard : public ContextGuard {

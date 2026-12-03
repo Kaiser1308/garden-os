@@ -228,5 +228,26 @@ int main() {
       assert(!x.f.on[0] && x.q.queuedCount() == 0 && !x.q.running() && x.sup.stopLatched() && x.e.state() == State::Locked);
       x.q.tick(x.now + 20000); assert(!x.f.on[1] && x.f.energize_ == e0);
       PASS("system_pause_while_stop_asserted_never_starts_queued_zone"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d); x.unlock(); // issue #19: dedupe must outlive the bounded task history
+      const std::string body = "{\"zone_id\":\"" + z + "\",\"duration_sec\":10,\"request_id\":\"original-1\"}", other = "{\"zone_id\":\"" + z + "\",\"duration_sec\":9,\"request_id\":\"original-1\"}";
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.has("task_001"));
+      assert(x.call("POST", "/api/v1/tasks/task_001/cancel", nullptr, x.opTok) == 200);
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.has("task_001") && x.has("cancelled") && x.f.energize_ == 1); // replay of a cancelled task: same answer
+      for (size_t i = 0; i < kHistoryCap; ++i) { uint32_t id; assert(x.q.enqueue(z.c_str(), 1, TaskSource::Manual, x.now, id) == Status::Ok); x.now += 1000; x.q.tick(x.now); }
+      assert(!x.q.find(1) && !x.q.running()); const int e0 = x.f.energize_;
+      for (int i = 0; i < 2; ++i) assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 409 && x.has("REQUEST_ALREADY_PROCESSED") && x.has("task_001"));
+      assert(x.call("POST", "/api/v1/irrigation/start", other.c_str(), x.opTok) == 409 && x.has("REQUEST_ID_CONFLICT"));
+      assert(x.f.energize_ == e0 && !x.q.running() && x.q.queuedCount() == 0);
+      PASS("a replayed request_id never starts a second run after its task left the history"); }
+    { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d); // a refused start is not remembered: the same request may be retried
+      const std::string body = "{\"zone_id\":\"" + z + "\",\"duration_sec\":1,\"request_id\":\"r0\"}";
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 409 && x.has("SYSTEM_LOCKED")); x.unlock();
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.f.energize_ == 1); x.now += 1000; x.q.tick(x.now);
+      for (size_t i = 1; i <= kDedupeSlots; ++i) { // retention: the last kDedupeSlots accepted IDs
+        assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.has("task_001") && x.f.energize_ == (int)i);
+        const std::string b = "{\"zone_id\":\"" + z + "\",\"duration_sec\":1,\"request_id\":\"r" + std::to_string(i) + "\"}";
+        assert(x.call("POST", "/api/v1/irrigation/start", b.c_str(), x.opTok) == 202); x.now += 1000; x.q.tick(x.now); }
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && !x.has("task_001")); // documented limit: r0 has been forgotten
+      PASS("request_id retention is exactly the last kDedupeSlots accepted starts; refused starts can be retried"); }
     printf("%d passed\n", count);
 }

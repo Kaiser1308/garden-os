@@ -14,11 +14,13 @@ uint32_t get32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (s
 }
 
 RedundantRecord::Slot RedundantRecord::inspect(const char* key, uint8_t* out, size_t cap) {
-    Slot s{false, false, 0, 0};
+    Slot s{false, false, false, 0, 0};
     static uint8_t buf[kHdr + kMaxRecordPayload]; // shared scratch: single-context, non-reentrant (keeps task stack small)
     size_t n = 0;
-    if (!store_.read(key, buf, sizeof buf, n)) return s;
+    const ReadResult r = store_.read(key, buf, sizeof buf, n);
+    if (r == ReadResult::NotFound) return s;
     s.exists = true;
+    if (r != ReadResult::Ok) { s.unreadable = true; return s; }
     if (n < kHdr || get32(buf) != magic_) return s;
     const uint16_t ver = buf[4] | (buf[5] << 8), len = buf[6] | (buf[7] << 8);
     if (ver != kRecordVersion || len > kMaxRecordPayload || kHdr + len != n) return s;
@@ -35,12 +37,15 @@ LoadResult RedundantRecord::load(uint8_t* out, size_t cap, size_t& len) {
     memcpy(ta, tmp, sizeof tmp);
     const Slot b = inspect(keyB_, tmp, sizeof tmp);
     scanned_ = true; newest_ = -1; gen_ = 0;
+    bad_[0] = a.exists && !a.valid; bad_[1] = b.exists && !b.valid;
     if (!a.exists && !b.exists) return LoadResult::Empty;
     if (!a.valid && !b.valid) return LoadResult::Corrupt;
     const bool useA = a.valid && (!b.valid || a.gen >= b.gen);
     const uint8_t* src = useA ? ta : tmp; const Slot& s = useA ? a : b;
     if (s.len > cap) return LoadResult::Corrupt;
-    memcpy(out, src, s.len); len = s.len; newest_ = useA ? 0 : 1; gen_ = s.gen;
+    newest_ = useA ? 0 : 1; gen_ = s.gen;              // known even when refused below: the next save replaces the bad copy
+    if (a.unreadable || b.unreadable) return LoadResult::Corrupt; // the unreadable copy may be the newer one
+    memcpy(out, src, s.len); len = s.len;
     return LoadResult::Ok;
 }
 
@@ -55,11 +60,13 @@ bool RedundantRecord::save(const uint8_t* data, size_t len) {
     put32(buf + 8, gen_ + 1); put32(buf + 12, crc32(data, len));
     memcpy(buf + kHdr, data, len);
     const int target = newest_ == 0 ? 1 : 0;           // the older (or empty) slot
-    if (!store_.write(target == 0 ? keyA_ : keyB_, buf, kHdr + len)) {
-        scanned_ = false;                              // state of target unknown: rescan before next save
+    // Both copies bad: replace both, or an old one that becomes readable again could outrank this save.
+    if (!store_.write(target == 0 ? keyA_ : keyB_, buf, kHdr + len) ||
+        (bad_[1 - target] && !store_.write(target == 0 ? keyB_ : keyA_, buf, kHdr + len))) {
+        scanned_ = false;                              // slot state unknown: rescan before next save
         return false;
     }
-    newest_ = target; ++gen_;
+    newest_ = target; ++gen_; bad_[0] = bad_[1] = false;
     return true;
 }
 

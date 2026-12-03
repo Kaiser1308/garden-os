@@ -28,6 +28,14 @@ bool pbkdf2SelfTest(Pbkdf2Backend& b) {
     return true;
 }
 
+void WorkerSlot::run() {
+    if (state_ != Ready) return;
+    HashJob* j = job_;
+    if (j) j->result = inner_->hash(j->salt, j->iterations, j->password, j->out); else fn_(ctx_);
+    state_ = Idle;                 // free before done: whoever waits for done can submit again at once
+    if (j) { std::atomic_thread_fence(std::memory_order_release); j->done = true; }
+}
+
 CryptoResult IsolatedHasher::hash(const uint8_t salt[16], uint32_t iterations, const char* password, uint8_t out[32]) {
     memset(out, 0, 32);
     if (!guard_.allowed()) return CryptoResult::Failed;        // never on the safety loop task

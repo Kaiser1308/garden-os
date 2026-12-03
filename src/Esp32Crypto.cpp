@@ -56,29 +56,19 @@ void FreeRtosJobRunner::taskMain(void* p) {
     FreeRtosJobRunner* r = static_cast<FreeRtosJobRunner*>(p);
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (r->job_) {
-            HashJob* j = r->job_;
-            j->result = r->inner_->hash(j->salt, j->iterations, j->password, j->out);
-            r->job_ = nullptr; j->done = true;
-        } else if (r->fn_) { void (*f)(void*) = r->fn_; void* c = r->ctx_; r->fn_ = nullptr; f(c); }
-        r->busy_ = false;
+        r->slot_.run();
     }
 }
-bool FreeRtosJobRunner::start(HashJob& job, PasswordHasher& inner) {
-    if (!task_ || busy_) return false;
-    busy_ = true; job_ = &job; inner_ = &inner; fn_ = nullptr;
-    xTaskNotifyGive(static_cast<TaskHandle_t>(task_));
-    return true;
+bool FreeRtosJobRunner::wakeIf(bool accepted) {
+    if (accepted) xTaskNotifyGive(static_cast<TaskHandle_t>(task_));
+    return accepted;
 }
-bool FreeRtosJobRunner::startFn(void (*fn)(void*), void* ctx) {
-    if (!task_ || busy_) return false;
-    busy_ = true; job_ = nullptr; fn_ = fn; ctx_ = ctx;
-    xTaskNotifyGive(static_cast<TaskHandle_t>(task_));
-    return true;
-}
+bool FreeRtosJobRunner::start(HashJob& job, PasswordHasher& inner) { return task_ && wakeIf(slot_.submit(job, inner)); }
+bool FreeRtosJobRunner::startFn(void (*fn)(void*), void* ctx) { return task_ && wakeIf(slot_.submit(fn, ctx)); }
 bool FreeRtosJobRunner::waitDone(HashJob& job, uint32_t timeoutMs) {
     const uint32_t t0 = millis();
     while (!job.done) { if (millis() - t0 >= timeoutMs) return false; vTaskDelay(1); }
+    std::atomic_thread_fence(std::memory_order_acquire); // pairs with WorkerSlot::run(): result is visible once done is
     return true;
 }
 

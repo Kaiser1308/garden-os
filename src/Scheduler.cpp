@@ -6,6 +6,18 @@ namespace {
 bool sameId(const char* a, const char* b) { return a && b && strncmp(a, b, kIdLen) == 0; }
 }
 
+// Schedules follow the config: drop those of a missing zone, disable those over the zone max. True if anything changed.
+bool Scheduler::reconcile() {
+    bool changed = false;
+    for (size_t i = 0; i < count_;) {
+        const ZoneConfig* z = cfg_.findZone(s_[i].zoneId);
+        if (!z) { for (size_t j = i; j + 1 < count_; ++j) s_[j] = s_[j + 1]; --count_; changed = true; continue; }
+        if (s_[i].durationSec > z->maxSec && s_[i].enabled) { s_[i].enabled = false; changed = true; }
+        ++i;
+    }
+    return changed;
+}
+
 void Scheduler::snapshot(ScheduleState& o) const {
     o = ScheduleState();
     for (size_t i = 0; i < count_; ++i) o.s[i] = s_[i];
@@ -26,9 +38,7 @@ Status Scheduler::restore(const ScheduleState& l) {
         unsigned n = 0; if (sscanf(s.id + 6, "%u", &n) != 1 || n == 0) return Status::InvalidPayload;
         if (n > maxN) maxN = n;
         if (s.weekdayMask == 0 || (s.weekdayMask & 0x80) || s.minuteOfDay >= 1440) return Status::InvalidPayload;
-        const ZoneConfig* z = cfg_.findZone(s.zoneId);
-        if (!z) return Status::ZoneNotFound;                       // no dangling reference
-        if (s.durationSec == 0 || s.durationSec > z->maxSec || s.durationSec > kHardCapSec) return Status::InvalidDuration;
+        if (s.durationSec == 0 || s.durationSec > kHardCapSec) return Status::InvalidDuration;
         for (uint8_t j = 0; j < i; ++j) if (sameId(l.s[j].id, s.id)) return Status::InvalidPayload;
     }
     if (l.nextId < maxN || l.nextId > 999999u) return Status::InvalidPayload; // IDs must never be reused
@@ -36,6 +46,8 @@ Status Scheduler::restore(const ScheduleState& l) {
     for (size_t i = 0; i < count_; ++i) s_[i] = l.s[i];
     nextId_ = l.nextId; markerValid_ = l.markerValid; marker_ = l.marker;
     haveBase_ = false; // first valid minute after boot is still a baseline; the marker only ever raises it
+    // The config is saved before the schedules, so power loss in between leaves stale ones here: fix them, do not fault.
+    unsaved_ = reconcile() && !persist();
     return Status::Ok;
 }
 
@@ -99,13 +111,8 @@ unsigned Scheduler::poll(uint32_t nowMs) {
     return fired; // no catch-up: minutes skipped by a forward clock jump are not replayed
 }
 
-// After any committed config change: no schedule may reference a missing zone or exceed the zone max.
+// After any committed config change. Writes only when a schedule changed, or to retry a save that failed earlier.
 void Scheduler::onCommitted() {
-    for (size_t i = 0; i < count_;) {
-        const ZoneConfig* z = cfg_.findZone(s_[i].zoneId);
-        if (!z) { for (size_t j = i; j + 1 < count_; ++j) s_[j] = s_[j + 1]; --count_; continue; }
-        if (s_[i].durationSec > z->maxSec) s_[i].enabled = false;
-        ++i;
-    }
+    if (reconcile() || unsaved_) unsaved_ = !persist();
 }
 }

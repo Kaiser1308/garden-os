@@ -100,15 +100,23 @@ void fillZone(ZoneConfig& z, const ZoneInput& in) {
     z.dailyLimitSec = in.dailyLimitSec; z.priority = in.priority;
 }
 void makeId(char (&out)[kIdLen], const char* prefix, uint32_t n) { snprintf(out, kIdLen, "%s_%03u", prefix, static_cast<unsigned>(n)); }
+uint32_t idNumber(const char* id, const char* prefix) { // 0 unless id is exactly what makeId() produces
+    const size_t p = strlen(prefix); unsigned n = 0; char c[kIdLen];
+    if (strncmp(id, prefix, p) != 0 || id[p] != '_' || sscanf(id + p + 1, "%u", &n) != 1 || n > 999999u) return 0;
+    makeId(c, prefix, n);
+    return sameId(c, id) ? n : 0;
+}
 }
 
 Status ConfigManager::restore(const ConfigState& s) {
     if (engine_.state() != State::Locked) return Status::Busy;
+    uint32_t maxDev = 0, maxZone = 0;
     if (s.deviceCount > kMaxDevices || s.zoneCount > kMaxZones || s.revision == 0) return Status::InvalidPayload;
     auto termed = [](const char* p, size_t cap) { return memchr(p, 0, cap) != nullptr; };
     for (uint8_t i = 0; i < s.deviceCount; ++i) {
         const DeviceConfig& d = s.devices[i];
-        if (!termed(d.id, kIdLen) || !termed(d.name, sizeof d.name) || strncmp(d.id, "dev_", 4) != 0) return Status::InvalidPayload;
+        if (!termed(d.id, kIdLen) || !termed(d.name, sizeof d.name) || idNumber(d.id, "dev") == 0) return Status::InvalidPayload;
+        if (idNumber(d.id, "dev") > maxDev) maxDev = idNumber(d.id, "dev");
         if (!validName(d.name)) return Status::InvalidPayload;
         if (channelGpio(d.channel) < 0) return Status::InvalidChannel;
         for (uint8_t j = 0; j < i; ++j)
@@ -117,8 +125,9 @@ Status ConfigManager::restore(const ConfigState& s) {
     for (uint8_t i = 0; i < s.zoneCount; ++i) {
         const ZoneConfig& z = s.zones[i];
         if (!termed(z.id, kIdLen) || !termed(z.deviceId, kIdLen) || !termed(z.name, sizeof z.name) ||
-            !termed(z.description, sizeof z.description) || !termed(z.icon, sizeof z.icon) || strncmp(z.id, "zone_", 5) != 0)
+            !termed(z.description, sizeof z.description) || !termed(z.icon, sizeof z.icon) || idNumber(z.id, "zone") == 0)
             return Status::InvalidPayload;
+        if (idNumber(z.id, "zone") > maxZone) maxZone = idNumber(z.id, "zone");
         ZoneInput in{z.name, z.description, z.icon, z.deviceId, z.enabled, z.defaultSec, z.maxSec, z.dailyLimitSec, z.priority};
         const Status f = checkZoneFields(in);
         if (f != Status::Ok) return f;
@@ -129,6 +138,7 @@ Status ConfigManager::restore(const ConfigState& s) {
             if (sameId(s.zones[j].id, z.id) || sameId(s.zones[j].deviceId, z.deviceId)) return Status::InvalidPayload;
     }
     state_ = s;
+    ids_.raiseTo(IdKind::Device, maxDev); ids_.raiseTo(IdKind::Zone, maxZone);
     for (uint8_t i = 0; i < observerCount_; ++i) observers_[i]->onCommitted();
     return Status::Ok;
 }
@@ -144,6 +154,7 @@ Status ConfigManager::createDevice(const DeviceInput& in, char (&outId)[kIdLen])
     DeviceConfig& d = c.devices[c.deviceCount++];
     memset(&d, 0, sizeof d);
     makeId(d.id, "dev", n); fillDevice(d, in);
+    if (findDevice(d.id)) return Status::IdExhausted; // counter repeated itself: never save a duplicate
     s = commit(c);
     if (s == Status::Ok) memcpy(outId, d.id, kIdLen);
     return s;
@@ -193,6 +204,7 @@ Status ConfigManager::createZone(const ZoneInput& in, char (&outId)[kIdLen]) {
     ZoneConfig& z = c.zones[c.zoneCount++];
     memset(&z, 0, sizeof z);
     makeId(z.id, "zone", n); fillZone(z, in);
+    if (findZone(z.id)) return Status::IdExhausted;
     s = commit(c);
     if (s == Status::Ok) memcpy(outId, z.id, kIdLen);
     return s;

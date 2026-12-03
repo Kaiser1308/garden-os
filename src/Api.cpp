@@ -432,6 +432,9 @@ void ApiService::route(Ctx& c) {
                 if (dedupe_[i].hash != h) { failRaw(o, 409, "REQUEST_ID_CONFLICT", "Mã yêu cầu đã dùng với nội dung khác"); return; }
                 const Task* t = tasks_.find(dedupe_[i].taskId); // same request, same answer; no new task, no new energize
                 if (t) { JsonOut w(o.body, sizeof o.body); begin(w); taskJson(w, *t); done(w, 202); return; }
+                char tid[kIdLen]; TaskManager::formatId(dedupe_[i].taskId, tid); // finished and gone from the task history: still never run twice
+                JsonOut w(o.body, sizeof o.body); w.raw("{\"success\":false,\"data\":"); w.beginObj(); w.kv("task_id", tid); w.endObj();
+                w.raw(",\"error\":"); w.beginObj(); w.kv("code", "REQUEST_ALREADY_PROCESSED"); w.kv("message", "Yêu cầu này đã được xử lý"); w.endObj(); w.raw("}"); o.status = 409; return;
             }
             if (safety_.stopActive()) { fail(o, Status::StopActive); return; } // live STOP read: wins even before the next poll
             uint32_t taskId;

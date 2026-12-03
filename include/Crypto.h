@@ -4,6 +4,7 @@
 // fail-closed error propagation and isolation from the realtime (safety) task. Host tests use OpenSSL as an independent backend.
 #include <stddef.h>
 #include <stdint.h>
+#include <atomic>
 #include "Api.h"
 namespace garden {
 
@@ -42,6 +43,20 @@ public:
     virtual ~JobRunner() = default;
     virtual bool start(HashJob& job, PasswordHasher& inner) = 0;   // false = worker could not accept it
     virtual bool waitDone(HashJob& job, uint32_t timeoutMs) = 0;   // true = job finished within the timeout
+};
+// Hand-off of one job at a time from any number of submitting tasks to one worker task. No queue: false = occupied.
+class WorkerSlot {
+public:
+    bool submit(HashJob& job, PasswordHasher& inner) { if (!claim()) return false; job_ = &job; inner_ = &inner; fn_ = nullptr; publish(); return true; }
+    bool submit(void (*fn)(void*), void* ctx) { if (!claim()) return false; job_ = nullptr; fn_ = fn; ctx_ = ctx; publish(); return true; }
+    void run(); // worker only: runs the published job, if any, then frees the slot
+private:
+    enum { Idle, Filling, Ready };
+    std::atomic<int> state_{Idle};
+    bool claim() { int idle = Idle; return state_.compare_exchange_strong(idle, Filling); } // exactly one submitter wins
+    void publish() { state_ = Ready; }
+    void (*fn_)(void*) = nullptr; void* ctx_ = nullptr;
+    HashJob* job_ = nullptr; PasswordHasher* inner_ = nullptr;
 };
 class ContextGuard { public: virtual ~ContextGuard() = default; virtual bool allowed() = 0; }; // false on the safety loop task
 

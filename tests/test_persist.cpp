@@ -6,11 +6,12 @@
 #include <vector>
 using namespace garden;
 struct Mem : BlobStore {
-    std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false, tornWrite = false;
-    bool read(const char* k, uint8_t* b, size_t cap, size_t& len) override {
-        auto it = m.find(k); if (it == m.end() || it->second.size() > cap) return false;
-        memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return true; }
-    bool write(const char* k, const uint8_t* b, size_t len) override { if (failWrite) return false;
+    std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false, tornWrite = false; std::string failKey; // failKey: only writes to keys with this prefix fail
+    ReadResult read(const char* k, uint8_t* b, size_t cap, size_t& len) override {
+        auto it = m.find(k); if (it == m.end()) return ReadResult::NotFound;
+        if (it->second.size() > cap) return ReadResult::Error;
+        memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return ReadResult::Ok; }
+    bool write(const char* k, const uint8_t* b, size_t len) override { if (failWrite || (!failKey.empty() && std::string(k).compare(0, failKey.size(), failKey) == 0)) return false;
         if (tornWrite) { m[k].assign(b, b + len / 2); return false; }
         m[k].assign(b, b + len); return true; }
 };
@@ -26,8 +27,9 @@ struct Boot {
     explicit Boot(Mem& s) : mem(s), ids(s), cs(s), m(e, ids, cs), q(m, e, 1800), sc(m, q, clk), ss(s) {
         ids.begin(); e.begin(); m.addObserver(&q); m.addObserver(&sc);
         ConfigState c; if (cs.load(c) == LoadResult::Ok) assert(m.restore(c) == Status::Ok);
+        sc.setStorage(&ss); // same order as bootStack()
         ScheduleState st; if (ss.load(st) == LoadResult::Ok) assert(sc.restore(st) == Status::Ok);
-        sc.setStorage(&ss); e.unlock();
+        assert(f.energize_ == 0 && e.state() == State::Locked); e.unlock();
     }
 };
 static int count = 0;
@@ -96,11 +98,47 @@ int main() {
       b.m.createDevice(DeviceInput{"V", 0, true}, dd); b.m.createZone(ZoneInput{"A", "", "", dd, true, 10, 30, 120, 3}, zz);
       ScheduleState bad; bad.count = 1; strcpy(bad.s[0].id, "sched_001"); strcpy(bad.s[0].zoneId, "zone_077");
       bad.s[0].weekdayMask = 1; bad.s[0].minuteOfDay = 5; bad.s[0].durationSec = 5; bad.s[0].enabled = true; bad.nextId = 1;
-      assert(b.sc.restore(bad) == Status::ZoneNotFound && b.sc.count() == 0); // dangling zone
-      strcpy(bad.s[0].zoneId, zz); bad.s[0].durationSec = 31; assert(b.sc.restore(bad) == Status::InvalidDuration); // over zone max
+      assert(b.sc.restore(bad) == Status::Ok && b.sc.count() == 0);             // dangling zone: that schedule is dropped (#18)
+      strcpy(bad.s[0].zoneId, zz); bad.s[0].durationSec = 31; assert(b.sc.restore(bad) == Status::Ok && b.sc.count() == 1 && !b.sc.at(0)->enabled); // over zone max: kept, disabled
+      bad.s[0].durationSec = 0; assert(b.sc.restore(bad) == Status::InvalidDuration);
+      bad.s[0].durationSec = kHardCapSec + 1; assert(b.sc.restore(bad) == Status::InvalidDuration);               // never valid: still rejected
       bad.s[0].durationSec = 5; bad.nextId = 0; assert(b.sc.restore(bad) == Status::InvalidPayload);              // id counter behind
       bad.nextId = 1; bad.s[0].minuteOfDay = 1500; assert(b.sc.restore(bad) == Status::InvalidPayload);
       PASS("schedule restore revalidates references, limits and ID counter"); }
+    // ---- issue #18: a committed zone edit never leaves schedules that break (or revive after) the next boot.
+    // lost = 0: both records saved; 1: the schedule save after the config save is lost (failure / power loss).
+    for (int lost = 0; lost < 2; ++lost) { Mem m2; char d1[kIdLen], d2[kIdLen], za[kIdLen], zb[kIdLen], a[kIdLen], b1[kIdLen], n[kIdLen];
+      { Boot b(m2);
+        assert(b.m.createDevice(DeviceInput{"V1", 0, true}, d1) == Status::Ok && b.m.createDevice(DeviceInput{"V2", 1, true}, d2) == Status::Ok);
+        assert(b.m.createZone(ZoneInput{"A", "", "", d1, true, 10, 30, 120, 3}, za) == Status::Ok && b.m.createZone(ZoneInput{"B", "", "", d2, true, 10, 30, 120, 3}, zb) == Status::Ok);
+        assert(b.sc.add(ScheduleInput{zb, 0x7F, 360, 10, true}, b1) == Status::Ok && b.sc.add(ScheduleInput{za, 0x7F, 360, 10, true}, a) == Status::Ok);
+        if (lost) m2.failKey = "sched";
+        assert(b.m.deleteZone(za, b.m.revision()) == Status::Ok); m2.failKey.clear(); }
+      { Boot b(m2); assert(b.sc.count() == 1 && b.sc.find(b1) && b.sc.find(b1)->enabled && b.sc.find(b1)->durationSec == 10); // untouched schedule intact
+        assert(b.sc.add(ScheduleInput{zb, 0x01, 400, 5, true}, n) == Status::Ok && !strcmp(n, "sched_003")); } }  // ID of the dropped one not reused
+    PASS("deleting a zone with a schedule survives reboot, even if the schedule save was lost");
+    for (int lost = 0; lost < 2; ++lost) { Mem m2; char d1[kIdLen], za[kIdLen], a[kIdLen];
+      { Boot b(m2);
+        assert(b.m.createDevice(DeviceInput{"V1", 0, true}, d1) == Status::Ok && b.m.createZone(ZoneInput{"A", "", "", d1, true, 10, 30, 120, 3}, za) == Status::Ok);
+        assert(b.sc.add(ScheduleInput{za, 0x7F, 360, 20, true}, a) == Status::Ok);
+        if (lost) m2.failKey = "sched";
+        assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 15, 120, 3}, b.m.revision()) == Status::Ok && !b.sc.find(a)->enabled);
+        m2.failKey.clear();
+        if (!lost) assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 30, 120, 3}, b.m.revision()) == Status::Ok); } // limit back up before the reboot
+      { Boot b(m2); assert(b.sc.count() == 1 && !b.sc.find(a)->enabled);
+        assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 30, 120, 3}, b.m.revision()) == Status::Ok); }
+      { Boot b(m2); assert(!b.sc.find(a)->enabled);                                                                // stays off until someone enables it
+        b.clk.set(0, 359, 100); b.sc.poll(0); b.clk.set(0, 360, 100); assert(b.sc.poll(1) == 0 && b.f.energize_ == 0); } }
+    PASS("a schedule disabled by a lower zone limit stays disabled across reboots and a later raise");
+    { Mem m2; char d1[kIdLen], za[kIdLen], a[kIdLen];
+      { Boot b(m2);
+        assert(b.m.createDevice(DeviceInput{"V1", 0, true}, d1) == Status::Ok && b.m.createZone(ZoneInput{"A", "", "", d1, true, 10, 30, 120, 3}, za) == Status::Ok);
+        assert(b.sc.add(ScheduleInput{za, 0x7F, 360, 20, true}, a) == Status::Ok);
+        m2.failKey = "cfg"; assert(b.m.deleteZone(za, b.m.revision()) == Status::StorageError && b.sc.find(a)->enabled); m2.failKey = "sched"; // config not saved: schedule untouched
+        assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 15, 120, 3}, b.m.revision()) == Status::Ok); m2.failKey.clear();
+        assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 30, 120, 3}, b.m.revision()) == Status::Ok); } // next commit retries the lost schedule save
+      { Boot b(m2); assert(b.sc.find(a) && !b.sc.find(a)->enabled); }
+      PASS("failed config save leaves schedules alone; a lost schedule save is retried on the next commit"); }
     { EventLog log; for (uint32_t i = 0; i < kLogCap + 10; ++i) log.add(EventType::TaskFinished, "task_001", 0, 0, i);
       assert(log.size() == kLogCap && log.total() == kLogCap + 10 && log.overwritten() == 10 && log.at(0)->tsMs == 10);
       const Event* pg[20]; assert(log.page(kLogCap - 5, 20, pg) == 5 && pg[4]->tsMs == kLogCap + 9); assert(!log.at(kLogCap));

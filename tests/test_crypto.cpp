@@ -1,9 +1,12 @@
 #include "Crypto.h"
 #include <openssl/evp.h>
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 using namespace garden;
 static int count = 0;
@@ -133,5 +136,30 @@ int main() {
       Raw r4; Drbg d4; ConditionedRandom t(r4, d4); d4.seedOk = false; assert(!t.fill(o, 16)); d4.seedOk = true; assert(t.fill(o, 16)); d4.genOk = false; memset(o, 0xAA, 16); assert(!t.fill(o, 16)); assert(o[0] == 0);
       Raw r5; Drbg d5; ConditionedRandom u(r5, d5); assert(u.fill(o, 16)); r5.isReady = false; assert(!u.fill(o, 16)); r5.isReady = true; assert(u.fill(o, 16));   // RF/noise source switched off and on again
       PASS("entropy failure injection: stuck/biased/read/seed/generate/not-ready all fail closed with zeroed output"); }
+    { struct Echo : PasswordHasher { CryptoResult hash(const uint8_t salt[16], uint32_t, const char*, uint8_t out[32]) override { memcpy(out, salt, 16); return CryptoResult::Ok; } } echo;
+      // issue #20: several tasks submit hash jobs and function jobs at once; every accepted job runs exactly once, for its own submitter
+      WorkerSlot slot; std::atomic<bool> stop(false); std::atomic<int> accepted(0), lost(0), wrong(0);
+      std::thread worker([&] { while (!stop) { slot.run(); std::this_thread::yield(); } });
+      std::vector<std::thread> ts;
+      for (int t = 0; t < 4; ++t) ts.emplace_back([&, t] {
+          for (int i = 0; i < 20000 && !lost; ++i) {
+              const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+              if (t % 2) { // static: a lost job may still be touched after this thread gave up on it
+                  static std::atomic<int> ran[4]; ran[t] = 0;
+                  if (!slot.submit([](void* p) { ++*static_cast<std::atomic<int>*>(p); }, &ran[t])) continue;
+                  ++accepted; while (!ran[t]) { if (std::chrono::steady_clock::now() > end) { ++lost; break; } std::this_thread::yield(); }
+                  if (ran[t] > 1) ++wrong;
+              } else {
+                  static HashJob jobs[4]; HashJob& j = jobs[t]; memset(&j, 0, sizeof j); memcpy(j.salt, &i, sizeof i); j.salt[15] = (uint8_t)(t + 1);
+                  if (!slot.submit(j, echo)) continue;
+                  ++accepted; while (!j.done) { if (std::chrono::steady_clock::now() > end) { ++lost; break; } std::this_thread::yield(); }
+                  std::atomic_thread_fence(std::memory_order_acquire);
+                  if (j.done && (j.result != CryptoResult::Ok || memcmp(j.out, j.salt, 16))) ++wrong;
+              } } });
+      for (auto& x : ts) x.join();
+      stop = true; worker.join();
+      if (lost || wrong) printf("accepted=%d lost=%d wrong=%d\n", (int)accepted, (int)lost, (int)wrong);
+      assert(accepted > 0 && !lost && !wrong);
+      PASS("concurrent submissions: one job owns the worker, none lost, duplicated or overwritten"); }
     printf("%d passed\n", count);
 }

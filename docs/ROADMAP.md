@@ -24,8 +24,12 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
 | #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Không mô phỏng được (không tạo được hàng đợi qua serial); chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
-| #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: `Scheduler::onCommitted` (xoá zone / hạ max) vẫn không lưu bền (#18); chưa kiểm mất điện thật, chưa có API lịch | #7, #8 cho phần còn lại |
-| #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Chưa sửa. Đã tái hiện trên host 2026-12-03; firmware hiện chưa có đường tạo lịch | cần cho #7 |
+| #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: chưa kiểm mất điện thật, chưa có API lịch | #7, #8 cho phần còn lại |
+| #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Đã sửa (2026-12-03), host test: lịch được lưu lại sau khi đổi zone; lúc boot, lịch của zone đã xoá bị bỏ và lịch vượt max bị tắt thay vì fault. Giới hạn: nếu mọi lần lưu lịch đều lỗi trong khi hạ rồi nâng lại max, lịch có thể bật lại sau reboot. Chưa thử mất điện thật | #7, #8 cho phần còn lại |
+| #19 request_id gửi lại có thể tưới lần hai | P1 | Đã sửa (2026-12-03), host test: trả 409 `REQUEST_ALREADY_PROCESSED`. Chỉ nhớ 8 mã gần nhất, mất khi reboot (docs/API_SPEC.md) | không |
+| #20 Hai job crypto tranh chấp | P1 | Đã sửa (2026-12-03): `WorkerSlot` nhận job bằng atomic; host test nhiều thread. CHƯA chạy trên hai lõi ESP32 thật | board thật (chủ sở hữu) |
+| #21 Lỗi đọc NVS bị coi là bản ghi trống | P1 | Đã sửa (2026-12-03), host test: lỗi đọc = `Corrupt` (fault, khoá); cấu hình/lịch không đọc được thì không bị ghi đè. Nhánh lỗi của `NvsBlobStore` chưa từng chạy trên board/mô phỏng. Giới hạn: chưa có lệnh khôi phục khi bản ghi hỏng hẳn (phải xoá NVS qua USB); lõi Arduino tự xoá phân vùng NVS khi `nvs_flash_init` báo hết trang/khác phiên bản, sau đó firmware thấy bộ nhớ trống | #8 |
+| #22 Mất bộ đếm ID làm trùng ID | P2 | Đã sửa (2026-12-03), host test: bộ đếm được nâng quá mọi ID còn trong cấu hình. Giới hạn: ID của mục đã xoá có thể dùng lại nếu mất bộ đếm | không |
 
 **Thứ tự đề xuất:** #15 → #3 → #4 (đang làm theo yêu cầu chủ sở hữu) → #1/#2 (P0 firmware) → #5/#6 hoàn thiện → #7/#8 → #9/#10 → #11/#12; #13/#14 song song khi chủ sở hữu cung cấp số đo.
 
@@ -195,7 +199,7 @@ Flow meter (V1.1), soil/mưa (V2), tank/pump (deferred due site), S3 voice over 
 - Scheduler persistence: `ScheduleState` + `ScheduleStorage`, `DurableScheduleStorage`, `Scheduler::restore()` (revalidates zone refs, limits, ID counter; nothing installed on error). With storage attached, add succeeds only after a durable save, schedule IDs never reused across reboots.
 - Occurrence marker: when schedules are due in a minute, that minute key is saved durably BEFORE any task is enqueued; if the save fails the occurrence is skipped and not retried. After reboot the marker raises the baseline, so a reboot or backward clock step cannot refire it.
 - `EventLog`: bounded RAM ring (128 events, oldest overwritten, paginated, no allocation); task terminal transitions and supervisor unlock/fault/clear are logged once per transition. Logging is best effort and never affects a safety decision.
-- `NvsBlobStore.h` (Preferences-based BlobStore). No auto-format on failure.
+- `NvsBlobStore.h` (BlobStore over the nvs API since #21; originally Preferences). No auto-format on failure.
 
 **Known limitations**
 - main.cpp still runs the bench serial path: no boot sequence (load config -> restore -> schedules -> supervisor), no queue/scheduler/budget/supervisor in firmware. This needs the owner's go-ahead on serial-protocol changes and a simulation run (token missing) before it can be called done.
