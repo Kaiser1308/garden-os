@@ -19,9 +19,9 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 ### Ma trận kiểm thử (báo riêng từng dòng, PASS / FAIL / BLOCKED)
 | Loại | Lệnh | Kết quả mới nhất (2026-12-02) | Ghi chú |
 |---|---|---|---|
-| Host unit | `sh tests/run.sh` | **PASS 185 case / 12 suite** (11 engine, 26 config, 32 tasks, 15 budget, 23 safety, 21 storage, 12 persist, 19 api, 6 http, 9 crypto, 6 gateway, 5 stop); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
+| Host unit | `sh tests/run.sh` | **PASS 204 case / 13 suite** (11 engine, 26 config, 32 tasks, 20 budget, 24 safety, 21 storage, 14 persist, 19 api, 6 http, 9 crypto, 6 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
 | Build ESP32 | `pio run` (env `esp32dev`, 160 MHz) | **PASS**; RAM 26.6%, Flash 76.1% (997308 / 1310720 B) | Flash còn ít chỗ |
-| Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 13/13** (gồm STOP vật lý 12, 13; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
+| Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 15/15** (gồm STOP vật lý 12, 13 và RTC/giới hạn ngày 14, 15; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
 | Mô phỏng, profile chẩn đoán `esp32dev_240_diag` (240 MHz) | `pio run -e esp32dev_240_diag && SIM_ENV=esp32dev_240_diag sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` | **FAIL (blocker tái lập, Issue #3)**: panic "Cache disabled but cached memory region accessed" ngay sau boot | Binary mô phỏng ≠ binary nạp board; xem docs/SIMULATION.md |
 | Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs` | **PASS 32/32** (số test case của hai file; gồm test âm; đã thử đột biến) | Không cần Docker |
 | Bàn thử LED / phần cứng thật | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
@@ -30,7 +30,7 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 Mô phỏng không bao giờ thay thế kiểm thử phần cứng. Không báo PASS cho thứ chưa chạy; thiếu Docker/Node/Velxio thì báo BLOCKED.
 
 ### Khuyết điểm đã biết (không được che)
-STOP vật lý GPIO34 đã gắn trong firmware (chỉ bàn thử LED, fail-closed, chưa đo phần cứng). Chưa gắn: RTC/NTP, ngân sách ngày bền vững trong `main.cpp` (Issue #1, #2); lịch/hàng đợi chưa dùng bởi API HTTP (Issue #7); log sự kiện chỉ nằm RAM (Issue #8); chưa có dashboard (Issue #9, #10).
+STOP vật lý GPIO34 đã gắn trong firmware (chỉ bàn thử LED, fail-closed, chưa đo phần cứng). DS3231 và giới hạn tưới mỗi ngày đã gắn trong firmware (Issue #2, chưa chạy trên board thật): chưa đặt giờ thì từ chối tưới, thử LED không có RTC thì gõ `bench on`. Chưa gắn: lịch/hàng đợi chưa dùng bởi API HTTP (Issue #7); log sự kiện chỉ nằm RAM (Issue #8); chưa có dashboard (Issue #9, #10).
 
 ## Tài liệu
 | File | Nội dung |

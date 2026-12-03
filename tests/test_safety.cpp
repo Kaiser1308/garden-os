@@ -3,11 +3,12 @@
 #include <cstdio>
 using namespace garden;
 struct Fake : Output {
-    bool on[2] = {false, false}, stuck = false; // stuck: readback says active even after allOff()
+    int energized = 0; bool on[2] = {false, false}, stuck = false; // stuck: readback says active even after allOff()
     void allOff() override { on[0] = on[1] = false; }
     bool allInactive() const override { return !stuck && !on[0] && !on[1]; }
-    void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; }
+    void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; ++energized; }
 };
+struct Clock : WallClock { LocalTime t{0, 600, 100}; bool valid() const override { return true; } LocalTime now() const override { return t; } };
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct LStore : LockStore {
     bool locked = false, has = false, corrupt = false, failSave = false; int saves = 0;
@@ -23,11 +24,12 @@ struct Wdt : HardwareWatchdog {
 struct BStore : BudgetStore {
     bool corrupt = false;
     LoadResult load(BudgetRecord&) override { return corrupt ? LoadResult::Corrupt : LoadResult::Empty; }
-    bool save(const BudgetRecord&) override { return true; }
+    Stop* press = nullptr; int saves = 0;
+    bool save(const BudgetRecord&) override { ++saves; if (press) press->down = true; return true; }
 };
 struct Env {
     Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st};
-    TaskManager q{m, e}; LStore ls; Stop stop; Wdt wdt; BStore bs; DailyBudget b{bs};
+    TaskManager q{m, e}; LStore ls; Stop stop; Wdt wdt; BStore bs; DailyBudget b{bs}; Clock clk;
     SafetySupervisor s{e, q, ls, stop, wdt, &b};
     char d1[kIdLen], z1[kIdLen];
     Env() {
@@ -197,5 +199,11 @@ int main() {
       assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 35, id) == Status::SystemLocked && !x.f.on[0]); // still locked until unlock
       assert(x.s.unlock(40) == Status::Ok && x.q.enqueue(x.z1, 10, TaskSource::Manual, 45, id) == Status::Ok);
       PASS("idle: a latch set via stopActive() locks the engine on the next pass; release -> rearm -> unlock"); }
+    { Env x; uint32_t id; x.q.setBudget(&x.b, &x.clk); // STOP is pressed while the budget is being written to flash
+      assert(x.s.unlock(1) == Status::Ok); x.bs.press = &x.stop;
+      assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 2, id) == Status::Ok);
+      assert(x.f.energized == 0 && !x.q.running() && x.q.find(id)->status == TaskStatus::Cancelled && x.q.find(id)->reason == StopReason::EmergencyStop && x.b.usedSec(x.z1) == 0);
+      x.stop.down = false; x.s.poll(3); assert(x.e.state() == State::Locked && x.s.unlock(4) == Status::StopActive); // latched
+      PASS("STOP pressed during the durable reservation: the valve never opens"); }
     printf("%d passed\n", count);
 }

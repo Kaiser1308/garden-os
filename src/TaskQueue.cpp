@@ -72,7 +72,7 @@ Status TaskManager::enqueue(const char* zoneId, uint32_t seconds, TaskSource sou
     if (s != Status::Ok) return s;
     if (hasActive_ && sameId(active_.zoneId, zoneId)) return Status::DuplicateTask;
     for (size_t i = 0; i < count_; ++i) if (sameId(queue_[i].zoneId, zoneId)) return Status::DuplicateTask;
-    if (budget_ && clock_) { // early, read-only answer; the authoritative reservation happens at dispatch
+    if (budgeted(source)) { // early, read-only answer; the authoritative reservation happens at dispatch
         const ZoneConfig* z = cfg_.findZone(zoneId);
         const Status b = budget_->check(zoneId, seconds, z->dailyLimitSec, *clock_);
         if (b != Status::Ok) return b;
@@ -123,7 +123,7 @@ void TaskManager::dispatch(uint32_t now) {
         uint32_t secs = t.durationSec;
         const Status v = validate(t.zoneId, secs); // revalidate right before energizing
         if (v != Status::Ok || secs != t.durationSec) { removeAt(best); finish(t, TaskStatus::Failed, StopReason::ValidationFailed); continue; }
-        if (budget_ && clock_) { // durable reservation BEFORE the valve opens; any doubt denies
+        if (budgeted(t.source)) { // durable reservation BEFORE the valve opens; any doubt denies
             uint32_t day = 0;
             const Status b = budget_->reserve(t.zoneId, t.durationSec, cfg_.findZone(t.zoneId)->dailyLimitSec, *clock_, day);
             if (b != Status::Ok) {
@@ -133,6 +133,11 @@ void TaskManager::dispatch(uint32_t now) {
                 continue;
             }
             t.reservedSec = t.durationSec; t.reservedDay = day;
+        }
+        if (guard_ && guard_->stopActive()) { // STOP pressed meanwhile: never energize; the supervisor locks on its next pass
+            if (t.reservedSec) budget_->release(t.zoneId, t.reservedSec, t.reservedDay);
+            removeAt(best); finish(t, TaskStatus::Cancelled, StopReason::EmergencyStop);
+            return;
         }
         const Status s = cfg_.startZone(t.zoneId, t.durationSec, now);
         if (s == Status::Busy || s != Status::Ok) {

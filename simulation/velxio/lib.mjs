@@ -97,12 +97,19 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
   try { link = await connect(handlers); } catch (e) { return done('BLOCKED', 'cannot reach the emulator: ' + e.message); }
   // The STOP contact is part of the circuit, closed (GPIO34 HIGH = healthy) unless the scenario opens it with leading set-pin steps.
   const initialPins = new Map([[STOP_PIN, 1]]);
-  for (const s of steps) { if (s.op !== 'set-pin') break; initialPins.set(Number(s.arg.name), Number(s.arg.value)); }
+  // Leading set-pin and attach-rtc steps describe the circuit before boot. attach-rtc adds a DS3231 (I2C 0x68, SDA GPIO21); its time is the host's until the firmware sets it.
+  const isCircuit = (s) => s.op === 'set-pin' || s.op === 'attach-rtc';
+  const firstRun = steps.findIndex((s) => !isCircuit(s)); const circuitSteps = firstRun < 0 ? steps.length : firstRun;
+  const sensors = [];
+  for (const s of steps.slice(0, circuitSteps)) {
+    if (s.op === 'set-pin') initialPins.set(Number(s.arg.name), Number(s.arg.value));
+    else if (s.arg === 'ds3231') sensors.push({ sensor_type: 'ds3231', pin: 21, addr: 0x68 });
+  }
   // Velxio has no "set pad before the CPU runs" message (esp32_gpio_in is dropped until the worker runs). The one pre-boot channel is bus_map.pulls
   // in start_esp32, which the worker applies BEFORE it announces "booted"; the contact is declared there as a pull of the same level, and the
   // esp32_gpio_in below then injects the same level. Ordering against the guest's first sample is not guaranteed by the API (see docs/SIMULATION.md).
   const pulls = [...initialPins].filter(([, v]) => v === 0 || v === 1).map(([pin, v]) => ({ pin, pull: v ? 'up' : 'down', owner: 'stop-contact' }));
-  link.send({ type: 'start_esp32', data: { board: 'esp32', firmware_b64: firmwareB64, bus_map: { pulls } } });
+  link.send({ type: 'start_esp32', data: { board: 'esp32', firmware_b64: firmwareB64, sensors, bus_map: { pulls } } });
   for (const [pin, state] of initialPins) if (state === 0 || state === 1) link.send({ type: 'esp32_gpio_in', data: { pin, state } });
   const check = () => {
     if (failure) throw new Error(failure);
@@ -125,7 +132,9 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
       } else if (s.op === 'set-pin') {
         const pin = Number(s.arg.name), state = Number(s.arg.value);
         if (!Number.isInteger(pin) || (state !== 0 && state !== 1)) throw new Error('step ' + (i + 1) + ': set-pin needs a pin number and value 0 or 1');
-        if (!(i < steps.findIndex((x) => x.op !== 'set-pin') || steps.every((x) => x.op === 'set-pin'))) link.send({ type: 'esp32_gpio_in', data: { pin, state } });
+        if (i >= circuitSteps) link.send({ type: 'esp32_gpio_in', data: { pin, state } });
+      } else if (s.op === 'attach-rtc') {
+        if (i >= circuitSteps || s.arg !== 'ds3231') throw new Error('step ' + (i + 1) + ': attach-rtc supports only ds3231 and must come before the first other step');
       } else if (s.op === 'expect-pin') {
         const pin = Number(s.arg.name), want = Number(s.arg.value);
         await sleep(o.settleMs);

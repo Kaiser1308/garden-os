@@ -3,6 +3,8 @@ version: 1
 author: 'Garden OS'
 steps:
   - wait-serial: 'CRYPTO init=OK'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 30\n"

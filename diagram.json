@@ -89,6 +89,13 @@
       "top": 130,
       "left": -200,
       "attrs": {}
+    },
+    {
+      "type": "wokwi-ds3231",
+      "id": "rtc",
+      "top": 60,
+      "left": -120,
+      "attrs": {}
     }
   ],
   "connections": [
@@ -214,6 +221,30 @@
     ],
     [
       "r_stop:2",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "rtc:SDA",
+      "esp:21",
+      "white",
+      []
+    ],
+    [
+      "rtc:SCL",
+      "esp:22",
+      "yellow",
+      []
+    ],
+    [
+      "rtc:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "rtc:GND",
       "esp:GND.1",
       "black",
       []

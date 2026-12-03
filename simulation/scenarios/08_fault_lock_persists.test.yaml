@@ -4,6 +4,8 @@ author: 'Garden OS'
 steps:
   - wait-serial: 'GARDEN_OS_BOOT'
   - wait-serial: 'CONFIG zones=2'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 30\n"
@@ -25,6 +27,8 @@ steps:
   - wait-serial: 'REBOOTING'
   - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
   - wait-serial: 'CONFIG zones=2'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
   - wait-serial: 'SAFETY_FAULT'
   - delay: 200ms

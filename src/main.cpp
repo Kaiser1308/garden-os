@@ -7,6 +7,7 @@
 #include "Storage.h"
 #include "Esp32Crypto.h"
 #include "Esp32Net.h"
+#include "Esp32Rtc.h"
 #include "Provision.h"
 #include "StopDebounce.h"
 #if !defined(GARDEN_LED_PROTOTYPE) || GARDEN_LED_PROTOTYPE != 1
@@ -42,12 +43,11 @@ IrrigationEngine engine(output);
 // M5c wiring: every start goes ConfigManager/TaskManager -> engine -> LedOutput (the only GPIO writer).
 // Physical STOP: GPIO34 (input-only, no internal pull) with an external 10k pull-down and a normally-closed contact to
 // 3V3. Healthy = HIGH; LOW (pressed, wire break, lost supply) asserts STOP immediately; release needs 50 ms of HIGH and
-// STOP never auto-resumes (release -> rearm -> unlock). Bench limits, stated honestly: there is NO RTC, so (a) the clock
-// is invalid and schedules never fire, and (b) the daily budget is NOT attached (it would deny every start without a
-// trusted day). The hardware task watchdog IS armed: a hung loop resets the chip, which boots LOCKED with outputs OFF.
+// STOP never auto-resumes (release -> rearm -> unlock). The clock is a DS3231 set over USB; without a valid time schedules
+// never fire and every start is refused, except manual starts after "bench on" (LED bench only, lost at reboot: remove it
+// together with the LED-only guard). The hardware task watchdog IS armed: a hung loop resets the chip, which boots LOCKED with outputs OFF.
 class GpioStopSampler : public StopSampler { public: bool healthy() override { return gpio_get_level(GPIO_NUM_34) == 1; } };
 uint32_t nowMs() { return millis(); }
-class NullClock : public WallClock { public: bool valid() const override { return false; } LocalTime now() const override { return LocalTime{0, 0, 0}; } };
 class TaskWatchdog : public HardwareWatchdog {
 public:
     void setArmed(bool a) { armed_ = a; }
@@ -68,15 +68,18 @@ DurableIdAllocator ids(nvs);
 DurableConfigStorage cfgStore(nvs);
 DurableScheduleStorage schedStore(nvs);
 DurableLockStore lockStore(nvs);
+DurableBudgetStore budgetStore(nvs);
+DailyBudget budget(budgetStore); // no cap over all zones yet: set one from measured consumption before any water trial
 ConfigManager cfg(engine, ids, cfgStore);
 TaskManager tasks(cfg, engine);
-NullClock wallClock;
+Ds3231 rtc;
+RtcClock wallClock(rtc, nowMs);
 Scheduler sched(cfg, tasks, wallClock);
 GpioStopSampler stopSampler;
 DebouncedStop stopInput(stopSampler, nowMs);
 TaskWatchdog watchdog;
 EventLog events;
-SafetySupervisor safety(engine, tasks, lockStore, stopInput, watchdog);
+SafetySupervisor safety(engine, tasks, lockStore, stopInput, watchdog, &budget);
 char line[160]; // longest command: user_add <name> <role> <64-char password>
 size_t used = 0;
 bool overflow = false;
@@ -91,10 +94,10 @@ void say(const char* text) {
     }
 }
 void status() {
-    char msg[112];
-    snprintf(msg, sizeof(msg), "%s zone=%c remaining_ms=%lu stop=%d latched=%d", stateName(engine.state()),
+    char msg[128];
+    snprintf(msg, sizeof(msg), "%s zone=%c remaining_ms=%lu stop=%d latched=%d bench=%d", stateName(engine.state()),
         engine.activeZone() < 0 ? '-' : static_cast<char>('A' + engine.activeZone()),
-        static_cast<unsigned long>(engine.remainingMs(millis())), safety.stopActive() ? 1 : 0, safety.stopLatched() ? 1 : 0);
+        static_cast<unsigned long>(engine.remainingMs(millis())), safety.stopActive() ? 1 : 0, safety.stopLatched() ? 1 : 0, tasks.benchBypass() ? 1 : 0);
     say(msg);
 }
 const ZoneConfig* zoneForChannel(uint8_t channel) {
@@ -110,7 +113,16 @@ const char* startResultName(Status s) {
         case Status::Ok: return "OK"; case Status::SystemLocked: return "LOCKED";
         case Status::InvalidDuration: return "INVALID_DURATION";
         case Status::DuplicateTask: case Status::Busy: return "BUSY";
+        case Status::ClockInvalid: case Status::MidnightGuard: return "CLOCK_INVALID";
+        case Status::DailyLimitExceeded: return "DAILY_LIMIT";
         default: return "REJECTED";
+    }
+}
+const char* clockStateName(ClockState s) {
+    switch (s) {
+        case ClockState::Ok: return "ok"; case ClockState::NoDevice: return "no_device"; case ClockState::Stopped: return "stopped";
+        case ClockState::OutOfRange: return "out_of_range"; case ClockState::Disagrees: return "disagrees"; case ClockState::DayMismatch: return "day_mismatch";
+        case ClockState::Stale: return "stale"; default: return "not_saved";
     }
 }
 // ---- crypto (M6b-2): adapters only; not yet used by any network service. All heavy work runs on the core-0 worker; the loop only polls flags.
@@ -151,13 +163,13 @@ void pollCrypto() {
         say(m);
     }
 }
-// First boot only: two bench channels/zones. Returns false on any failure (caller faults).
+// First boot only: two bench channels/zones, 600 s a day each (bench value; set a real limit per zone before using water). Returns false on any failure (caller faults).
 bool createDefaults() {
     char d[2][kIdLen], z[kIdLen];
     if (cfg.createDevice(DeviceInput{"Bench A", 0, true}, d[0]) != Status::Ok) return false;
     if (cfg.createDevice(DeviceInput{"Bench B", 1, true}, d[1]) != Status::Ok) return false;
-    if (cfg.createZone(ZoneInput{"Bench A", "", "", d[0], true, 5, 60, 86400, 3}, z) != Status::Ok) return false;
-    return cfg.createZone(ZoneInput{"Bench B", "", "", d[1], true, 5, 60, 86400, 3}, z) == Status::Ok;
+    if (cfg.createZone(ZoneInput{"Bench A", "", "", d[0], true, 5, 60, 600, 3}, z) != Status::Ok) return false;
+    return cfg.createZone(ZoneInput{"Bench B", "", "", d[1], true, 5, 60, 600, 3}, z) == Status::Ok;
 }
 // Boot sequence: outputs OFF + locked (done by caller), supervisor checks, config load -> restore, schedules.
 // Any failure leaves the system faulted (locked); nothing is auto-formatted or auto-repaired.
@@ -166,6 +178,8 @@ void bootStack() {
     cfg.addObserver(&tasks); cfg.addObserver(&sched);
     tasks.setLog(&events); safety.setLog(&events);
     const bool nvsOk = nvs.begin(); // must precede safety.begin(): the persistent fault lock lives in NVS
+    budget.begin();                // must precede safety.begin() too: that is where a damaged budget record becomes a fault
+    tasks.setBudget(&budget, &wallClock);
     safety.begin(now);
     bool ok = nvsOk;
     if (ok) {
@@ -181,6 +195,9 @@ void bootStack() {
         const LoadResult sr = schedStore.load(ss);
         if (ok && sr == LoadResult::Ok) ok = sched.restore(ss) == Status::Ok;
         else if (sr == LoadResult::Corrupt) ok = false;
+        uint32_t day = 0; const bool marked = sched.markerDay(day);
+        if (budget.dayKnown() && (!marked || budget.watermarkDay() > day)) day = budget.watermarkDay();
+        if (marked || budget.dayKnown()) wallClock.setKnownDay(day);
     }
     if (!ok) { safety.raiseFault(FaultReason::BootCheck, now); say("BOOT_FAULT storage_or_config"); }
     char msg[64];
@@ -215,6 +232,24 @@ void command(const char* cmd) {
         snprintf(msg, sizeof msg, "CONFIG zones=%u devices=%u rev=%lu", static_cast<unsigned>(cfg.zoneCount()),
             static_cast<unsigned>(cfg.deviceCount()), static_cast<unsigned long>(cfg.revision()));
         say(msg); return;
+    }
+    if (!strcmp(cmd,"time")) {
+        char t[20], m[80]; formatLocalTime(wallClock.utc(), t);
+        snprintf(m, sizeof m, "TIME %s valid=%d state=%s", t, wallClock.valid() ? 1 : 0, clockStateName(wallClock.state()));
+        say(m); return;
+    }
+    if (!strncmp(cmd,"time ",5) || !strncmp(cmd,"bench ",6) || !strcmp(cmd,"budget_recover")) {
+        if (engine.state() != State::Locked) { say("REJECTED not locked"); return; }
+        if (!strcmp(cmd,"bench on") || !strcmp(cmd,"bench off")) { tasks.setBenchBypass(cmd[7] == 'n'); say(tasks.benchBypass() ? "BENCH on" : "BENCH off"); return; }
+        if (!strcmp(cmd,"budget_recover")) {
+            if (!budget.faulted()) { say("REJECTED not faulted"); return; }
+            say(budget.recoverFromFault() ? "OK budget recovered (today's usage forgotten)" : "STORAGE_ERROR"); return;
+        }
+        int64_t utc;
+        if (cmd[0] != 't' || !parseLocalTime(cmd + 5, utc)) { say("INVALID"); return; }
+        if (budget.faulted()) { say("BUDGET_FAULT"); return; }
+        const Status s = setClock(wallClock, budget, sched, utc);
+        say(s == Status::Ok ? "OK time set" : s == Status::StorageError ? "STORAGE_ERROR" : "RTC_ERROR"); return;
     }
     // ---- provisioning (USB serial only, only while LOCKED). Secrets are never echoed, logged or kept after use.
     if (!strncmp(cmd,"wifi_",5) || !strncmp(cmd,"user_add ",9)) {
@@ -275,7 +310,7 @@ void command(const char* cmd) {
         uint32_t taskId;
         say(startResultName(tasks.enqueue(z->id, secs, TaskSource::Manual, millis(), taskId))); return;
     }
-    say("Commands: unlock | a 5 | b 5 | stop | lock | status | zones | fault | clearfault | rearm | reboot | !");
+    say("Commands: unlock | a 5 | b 5 | stop | lock | status | zones | fault | clearfault | rearm | time | bench on | reboot | !");
 }
 void pollSerial() {
     // Bound work per iteration. '!' locks immediately when received, even mid-line.
@@ -331,6 +366,7 @@ void setup() {
 void loop() {
     fwLock.lock();           // one lock shared with the network task and crypto worker; every holder is bounded
     safety.poll(millis());   // stall detection + watchdog feed
+    wallClock.poll(engine.state() == State::Running); // at most two 20 ms reads, once a minute, never while watering
     tasks.tick(millis());    // ticks the engine, completes/expires/dispatches
     if (!safety.stopActive()) sched.poll(millis()); // never fires without a valid clock, nor while STOP is asserted/latched
     pollSerial();

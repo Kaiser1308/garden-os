@@ -111,6 +111,23 @@ unsigned Scheduler::poll(uint32_t nowMs) {
     return fired; // no catch-up: minutes skipped by a forward clock jump are not replayed
 }
 
+Status Scheduler::alignTo(uint32_t day, uint16_t minute) {
+    const int64_t key = static_cast<int64_t>(day) * 1440 + minute;
+    const int64_t latest = (static_cast<int64_t>(day) + kDayBack + 1) * 1440; // first minute that is too far ahead
+    const bool ramAhead = haveBase_ && highWater_ >= latest;
+    if (markerValid_ && (marker_ >= latest || marker_ / 1440 + kDayAhead < day)) {
+        const int64_t old = marker_;
+        marker_ = key;
+        if (!persist()) { marker_ = old; return Status::StorageError; }
+    }
+    if (ramAhead) highWater_ = key;
+    return Status::Ok;
+}
+bool Scheduler::markerDay(uint32_t& out) const {
+    if (markerValid_) out = static_cast<uint32_t>(marker_ / 1440);
+    return markerValid_;
+}
+
 // After any committed config change. Writes only when a schedule changed, or to retry a save that failed earlier.
 void Scheduler::onCommitted() {
     if (reconcile() || unsaved_) unsaved_ = !persist();

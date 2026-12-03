@@ -29,7 +29,7 @@ Existing tap connected to available household water supply -> manual isolation v
 | 23 | Status LED with resistor |
 | 27,19,18,17,16 | Candidate expansion; verify board conflicts |
 
-Avoid strapping/flash pins; board-specific checks mandatory. Active-low relay may energize on reset; external bias/driver inhibit needed. RTC DS3231 on compatible 3.3V module, check I2C pullups and battery circuit (no charging nonrechargeable CR2032). RTC pin battery preserves time, not controller power. Check oscillator stop/invalid date before schedule. No connection of USB and another power source unless board supports it.
+Avoid strapping/flash pins; board-specific checks mandatory. Active-low relay may energize on reset; external bias/driver inhibit needed. RTC DS3231 on compatible 3.3V module, check I2C pullups and battery circuit (no charging nonrechargeable CR2032). RTC pin battery preserves time, not controller power. Firmware reads it at 0x68, 100 kHz, and refuses starts after an oscillator stop until the time is set again (serial `time`). Not run on a real module yet. No connection of USB and another power source unless board supports it.
 
 ## BOM estimate (VND, unverified market prices)
 | Item | Qty | Est. each |

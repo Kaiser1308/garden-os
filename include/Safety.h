@@ -38,7 +38,7 @@ public:
     virtual bool feed() = 0;  // false when the feed was not accepted (watchdog not protecting the loop)
 };
 
-class SafetySupervisor {
+class SafetySupervisor : public StartGuard {
 public:
     SafetySupervisor(IrrigationEngine& engine, TaskManager& tasks, LockStore& lock, StopInput& stop, HardwareWatchdog& wdt,
                      const DailyBudget* budget = nullptr)
@@ -55,7 +55,7 @@ public:
     // Live read: latched OR the physical input is asserted right now (no poll needed). Command sources must refuse when true.
     // A STOP seen here is latched (release -> rearm), because reading the debounced input can complete its release window
     // before the loop's next enforceStop() sees it; that enforceStop() then locks and flushes on the latch alone.
-    bool stopActive() { if (stop_.asserted()) stopLatched_ = true; return stopLatched_; }
+    bool stopActive() override { if (stop_.asserted()) stopLatched_ = true; return stopLatched_; }
     // Explicit operator unlock. Refused while faulted, STOP asserted/latched, or boot checks failed.
     Status unlock(uint32_t now);
     // Releases the STOP latch once the physical input is released and output readback is inactive (else OutputActive). Never unlocks; never resumes tasks.

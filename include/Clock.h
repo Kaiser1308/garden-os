@@ -7,6 +7,8 @@ struct LocalTime {
     uint16_t minuteOfDay;   // 0..1439
     uint32_t dayNumber;     // monotonically meaningful local day counter
 };
+constexpr uint32_t kDayBack = 1, kDayAhead = 366; // how far the clock may be from a saved day before it needs attention
+
 class WallClock {
 public:
     virtual ~WallClock() = default;

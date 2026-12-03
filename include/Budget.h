@@ -6,7 +6,8 @@
 //  * the full requested time is reserved (and made durable) BEFORE the valve opens;
 //  * unused time is released only after commanded OFF and only if the durable save succeeds (else it stays charged);
 //  * an interrupted run (reset/power loss) stays charged: nothing is released on boot;
-//  * the day watermark never goes backwards, so a clock rollback cannot reset the budget;
+//  * the day watermark never goes backwards by itself, so a clock rollback cannot reset the budget; only an operator
+//    setting the clock moves it back (alignDay), and the seconds already used stay charged;
 //  * invalid clock, corrupt/unreadable store, or failed save => deny (never start).
 #include "Clock.h"
 #include "Config.h"
@@ -39,7 +40,7 @@ public:
     // Loads the record. Corrupt or unreadable => faulted(): every reservation is denied until an explicit recovery.
     void begin();
     bool faulted() const { return faulted_; }
-    // Explicit operator recovery after a fault: discards the record, keeps the day unknown (next reserve re-establishes it).
+    // Explicit operator recovery, refused unless faulted(): discards the record, keeps the day unknown (next reserve re-establishes it).
     // Conservative: caller must understand this forgets what was already used today.
     bool recoverFromFault();
 
@@ -49,6 +50,10 @@ public:
     Status reserve(const char* zoneId, uint32_t sec, uint32_t zoneDailyLimitSec, const WallClock& clock, uint32_t& outDay);
     // Gives back unused time of a reservation made on reservedDay. false => stays charged (save failed / day moved on).
     bool release(const char* zoneId, uint32_t unusedSec, uint32_t reservedDay);
+
+    // Operator set the clock to this local day. A mark more than 1 day ahead or 366 days behind moves to it; the seconds
+    // already used stay charged, so a mistyped date never refunds anything. Otherwise nothing changes. Ok only if durable.
+    Status alignDay(uint32_t day);
 
     uint32_t usedSec(const char* zoneId) const;
     uint32_t totalSec() const { return rec_.totalSec; }

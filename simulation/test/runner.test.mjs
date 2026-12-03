@@ -187,3 +187,27 @@ test('physical STOP scenarios 12 and 13 exist and use the contact', () => {
 });
 
 test('default step timeout is 180 s (scenario 10 PBKDF2 benchmark takes ~67 s in QEMU)', () => { assert.equal(defaults.stepTimeoutMs, 180000); });
+
+test('attach-rtc puts a DS3231 on the bus before boot, next to leading set-pin steps', async () => {
+  let start;
+  const r = await run([{ op: 'attach-rtc', arg: 'ds3231' }, { op: 'set-pin', arg: { name: '34', value: '0' } }, { op: 'wait-serial', arg: 'BOOT' }], ({ msg, h }) => {
+    if (msg.type === 'start_esp32') { start = msg; serial(h, 'BOOT'); }
+  });
+  assert.equal(r.status, 'PASS', r.reason);
+  assert.deepEqual(start.data.sensors, [{ sensor_type: 'ds3231', pin: 21, addr: 0x68 }]);
+  assert.deepEqual(start.data.bus_map.pulls, [{ pin: 34, pull: 'down', owner: 'stop-contact' }], 'the set-pin after attach-rtc still applies before boot');
+});
+
+test('without attach-rtc there is no RTC in the circuit', async () => {
+  let start;
+  await run([{ op: 'wait-serial', arg: 'BOOT' }], ({ msg, h }) => { if (msg.type === 'start_esp32') { start = msg; serial(h, 'BOOT'); } });
+  assert.deepEqual(start.data.sensors, []);
+});
+
+test('NEGATIVE: attach-rtc after boot, or with an unknown part, fails the scenario', async () => {
+  const boot = ({ msg, h }) => { if (msg.type === 'start_esp32') serial(h, 'BOOT'); };
+  for (const steps of [[{ op: 'wait-serial', arg: 'BOOT' }, { op: 'attach-rtc', arg: 'ds3231' }], [{ op: 'attach-rtc', arg: 'ds1307' }]]) {
+    const r = await run(steps, boot);
+    assert.equal(r.status, 'FAIL'); assert.match(r.reason, /attach-rtc/);
+  }
+});

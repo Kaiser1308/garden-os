@@ -3,6 +3,8 @@ version: 1
 author: 'Garden OS'
 steps:
   - wait-serial: 'GARDEN_OS_BOOT'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "b 60\n"

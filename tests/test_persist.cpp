@@ -1,3 +1,4 @@
+#include "RtcClock.h"
 #include "Storage.h"
 #include <cassert>
 #include <cstdio>
@@ -139,6 +140,32 @@ int main() {
         assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 30, 120, 3}, b.m.revision()) == Status::Ok); } // next commit retries the lost schedule save
       { Boot b(m2); assert(b.sc.find(a) && !b.sc.find(a)->enabled); }
       PASS("failed config save leaves schedules alone; a lost schedule save is retried on the next commit"); }
+    { Mem m2; char dd[kIdLen], zz[kIdLen], a[kIdLen]; uint32_t day = 0; // a wrong far-future time, corrected by the operator
+      { Boot b(m2); b.m.createDevice(DeviceInput{"V", 0, true}, dd); b.m.createZone(ZoneInput{"A", "", "", dd, true, 10, 30, 120, 3}, zz);
+        assert(b.sc.add(ScheduleInput{zz, 0x7F, 360, 10, true}, a) == Status::Ok && !b.sc.markerDay(day));
+        b.clk.set(0, 100, 4000); b.sc.poll(0); b.clk.set(0, 101, 4000); b.sc.poll(1); // only the RAM mark moved
+        b.clk.set(0, 350, 100); assert(b.sc.alignTo(100, 350) == Status::Ok);
+        assert(b.sc.poll(2) == 0); b.clk.set(0, 360, 100); assert(b.sc.poll(3) == 1 && b.sc.markerDay(day) && day == 100);
+        b.q.tick(20000); b.clk.set(0, 350, 100); assert(b.sc.alignTo(100, 350) == Status::Ok); // ten minutes back: never repeated
+        b.clk.set(0, 360, 100); assert(b.sc.poll(20001) == 0);
+        b.clk.set(0, 360, 4000); assert(b.sc.poll(20002) == 1); b.q.tick(40000); } // fired on the wrong day: the saved mark is now 4000
+      { Boot b(m2); assert(b.sc.markerDay(day) && day == 4000);
+        m2.failKey = "sched"; assert(b.sc.alignTo(101, 360) == Status::StorageError && b.sc.markerDay(day) && day == 4000); m2.failKey.clear();
+        assert(b.sc.alignTo(101, 360) == Status::Ok); b.clk.set(1, 360, 101); assert(b.sc.poll(0) == 0); } // the minute being set never fires
+      { Boot b(m2); assert(b.sc.markerDay(day) && day == 101);
+        b.clk.set(2, 359, 102); b.sc.poll(0); b.clk.set(2, 360, 102); assert(b.sc.poll(1) == 1);
+        assert(b.sc.alignTo(102 + 367, 10) == Status::Ok && b.sc.markerDay(day) && day == 469); } // long gap: saved now, so the next boot accepts the time
+      PASS("setting the clock frees schedules stuck behind a far-future mark, without repeats"); }
+    { Mem m2; Boot b(m2); DurableBudgetStore bs(m2); DailyBudget bud(bs); bud.begin(); char dd[kIdLen], zz[kIdLen], a[kIdLen];
+      b.m.createDevice(DeviceInput{"V", 0, true}, dd); b.m.createZone(ZoneInput{"A", "", "", dd, true, 10, 30, 120, 3}, zz);
+      assert(b.sc.add(ScheduleInput{zz, 0x7F, 360, 10, true}, a) == Status::Ok);
+      b.clk.set(0, 359, 30000); b.sc.poll(0); b.clk.set(0, 360, 30000); assert(b.sc.poll(1) == 1);
+      struct Dev : RtcDevice { int64_t t = 0; bool ok = true; bool read(RtcReading& o) override { o.utc = t; o.stopped = false; return ok; } bool write(int64_t u) override { t = u; return ok; } } dev;
+      RtcClock rc(dev, [] { return 0u; }); int64_t u; assert(parseLocalTime("2026-12-03 10:00:00", u));
+      m2.failKey = "sched"; assert(setClock(rc, bud, b.sc, u) == Status::StorageError && !rc.valid() && rc.state() == ClockState::NotSaved); m2.failKey.clear();
+      assert(setClock(rc, bud, b.sc, u) == Status::Ok && rc.valid() && rc.now().minuteOfDay == 600);
+      dev.ok = false; assert(setClock(rc, bud, b.sc, u) == Status::ClockInvalid && !rc.valid());
+      PASS("the new time counts only after the day marks are durable"); }
     { EventLog log; for (uint32_t i = 0; i < kLogCap + 10; ++i) log.add(EventType::TaskFinished, "task_001", 0, 0, i);
       assert(log.size() == kLogCap && log.total() == kLogCap + 10 && log.overwritten() == 10 && log.at(0)->tsMs == 10);
       const Event* pg[20]; assert(log.page(kLogCap - 5, 20, pg) == 5 && pg[4]->tsMs == kLogCap + 9); assert(!log.at(kLogCap));

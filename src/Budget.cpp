@@ -15,6 +15,7 @@ void DailyBudget::begin() {
 }
 
 bool DailyBudget::recoverFromFault() {
+    if (!faulted_) return false;
     BudgetRecord fresh;
     if (!store_.save(fresh)) return false;
     rec_ = fresh; faulted_ = false; begun_ = true;
@@ -72,6 +73,18 @@ bool DailyBudget::release(const char* zoneId, uint32_t unusedSec, uint32_t reser
     next.entries[i].usedSec -= give; next.totalSec -= (give < next.totalSec ? give : next.totalSec);
     if (!store_.save(next)) return false; // stays charged
     rec_ = next; return true;
+}
+
+Status DailyBudget::alignDay(uint32_t day) {
+    if (!begun_ || faulted_) return Status::StorageError;
+    if (!rec_.dayValid) return Status::Ok;
+    const bool back = rec_.day > day + kDayBack, ahead = day > rec_.day + kDayAhead;
+    if (!back && !ahead) return Status::Ok;
+    BudgetRecord next = rec_;
+    next.day = day;
+    if (!store_.save(next)) return Status::StorageError;
+    rec_ = next;
+    return Status::Ok;
 }
 
 uint32_t DailyBudget::usedSec(const char* zoneId) const {

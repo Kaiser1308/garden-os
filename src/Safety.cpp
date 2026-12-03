@@ -2,6 +2,7 @@
 namespace garden {
 
 void SafetySupervisor::begin(uint32_t now) {
+    tasks_.setGuard(this);
     engine_.begin();                 // outputs OFF, locked: boot never energizes
     tasks_.emergencyStop(now);       // flush anything stale
     fault_ = false; reason_ = FaultReason::None; stopLatched_ = false; haveLast_ = false; wasRunning_ = false;

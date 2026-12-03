@@ -29,6 +29,13 @@ struct Task {
     uint32_t reservedSec, reservedDay; // M4: budget charged before energizing (0 when no budget attached)
 };
 
+// Asked right before a valve opens (the durable reservation before it can take a while).
+class StartGuard {
+public:
+    virtual ~StartGuard() = default;
+    virtual bool stopActive() = 0;
+};
+
 class TaskManager : public ConfigObserver {
 public:
     TaskManager(ConfigManager& cfg, IrrigationEngine& engine, uint32_t queueTimeoutSec = kDefaultQueueTimeoutSec)
@@ -41,9 +48,15 @@ public:
     void tick(uint32_t now);
 
     // M4: attach the durable daily budget + clock. Once attached, every start needs a valid clock and a durable
-    // reservation (manual too). Not attached = isolated bench prototype (no daily enforcement).
+    // reservation (manual too; see setBenchBypass). Not attached = isolated bench prototype (no daily enforcement).
     void setLog(EventLog* log) { log_ = log; } // optional, best effort
+    void setGuard(StartGuard* g) { guard_ = g; } // set by SafetySupervisor::begin()
     void setBudget(DailyBudget* budget, const WallClock* clock) { budget_ = budget; clock_ = clock; }
+
+    // LED bench only: manual starts may run without a budget charge while the clock is invalid. RAM only, off at boot.
+    // Scheduled tasks never use it; with a valid clock it changes nothing. Remove together with the LED-only guard.
+    void setBenchBypass(bool on) { bench_ = on; }
+    bool benchBypass() const { return bench_; }
 
     // STOP paths never allocate and never depend on queue capacity.
     Status cancelTask(uint32_t taskId, uint32_t now);      // queued -> cancelled; running -> stop
@@ -71,9 +84,10 @@ private:
     Task history_[kHistoryCap]; size_t histNext_ = 0, histCount_ = 0;
     uint32_t nextId_ = 0, nextSeq_ = 0;
     uint32_t epochSeen_ = 0; bool epochInit_ = false;
-    bool paused_ = false;
+    bool paused_ = false, bench_ = false;
     EventLog* log_ = nullptr; uint32_t lastNow_ = 0;
-    DailyBudget* budget_ = nullptr; const WallClock* clock_ = nullptr;
+    DailyBudget* budget_ = nullptr; const WallClock* clock_ = nullptr; StartGuard* guard_ = nullptr;
+    bool budgeted(TaskSource s) const { return budget_ && clock_ && !(bench_ && s == TaskSource::Manual && !clock_->valid()); }
     void releaseUnused(const Task& t, uint32_t now); // only after commanded OFF
 
     void finish(Task& t, TaskStatus st, StopReason why);   // records into history

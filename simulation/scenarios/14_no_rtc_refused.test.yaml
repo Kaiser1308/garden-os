@@ -1,0 +1,51 @@
+name: '14 No RTC: starts refused; bench on allows manual LED runs until reboot'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - wait-serial: 'CONFIG zones=2'
+  - write-serial: "time\n"
+  - wait-serial: 'valid=0 state=no_device'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 5\n"
+  - wait-serial: 'CLOCK_INVALID'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "bench on\n"
+  - wait-serial: 'REJECTED not locked'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "time 2026-12-03 10:00:00\n"
+  - wait-serial: 'RTC_ERROR'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 5\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - write-serial: "reboot\n"
+  - wait-serial: 'REBOOTING'
+  - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'CONFIG zones=2'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 5\n"
+  - wait-serial: 'CLOCK_INVALID'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0

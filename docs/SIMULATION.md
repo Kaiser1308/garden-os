@@ -18,7 +18,7 @@
 ## Tệp
 - `simulation/run.sh`: `pio run` → khởi động container nếu cần → `simulation/velxio/compile.mjs` → `simulation/velxio/run.mjs`. Thiếu Docker/Node hoặc container không lên thì báo **BLOCKED** (exit 2), không bao giờ báo PASS giả.
 - `simulation/velxio/compile.mjs`: biên dịch **cùng mã nguồn** bằng toolchain của Velxio (arduino-esp32 3.3.x, IDF 5.5) qua `/api/compile/`; trải phẳng `src/*.cpp` + `include/*.h`, `src/main.cpp` thành `.ino`, `-DGARDEN_LED_PROTOTYPE=1` thành `#define` (guard `#error` giữ nguyên).
-- `simulation/velxio/run.mjs`: chạy lại `simulation/scenarios/*.test.yaml` (các bước `wait-serial`, `write-serial`, `delay`, `expect-pin`, `set-pin`), ghi log serial vào `simulation/out/*.velxio.serial.log`.
+- `simulation/velxio/run.mjs`: chạy lại `simulation/scenarios/*.test.yaml` (các bước `wait-serial`, `write-serial`, `delay`, `expect-pin`, `set-pin`, `attach-rtc`), ghi log serial vào `simulation/out/*.velxio.serial.log`.
 - `diagram.json` (định dạng sơ đồ cũ) chỉ còn là **tài liệu đi dây tham chiếu**, runner không dùng; bảng pin bên dưới và `docs/wiring/*.svg` là nguồn chính.
 
 ### Mô phỏng chính binary PlatformIO (env `esp32dev`, 160 MHz; quyết định Issue #3, 2026-12-02)
@@ -34,7 +34,9 @@ Lệnh: `pio run -e esp32dev && node simulation/velxio/run.mjs` hoặc `sh simul
 - `13_stop_held_at_boot`: boot với contact mở → `unlock` = `STOP_ACTIVE`, `status` có `stop=1 latched=1`, chân 25/26 = 0; thả contact → `rearm` → `unlock` OK.
 **[ĐÃ THAY THẾ bởi "Kết quả hiện hành" bên dưới (artifact mới sau bản sửa C1); giữ lại làm lịch sử, artifact cũ]** **Kết quả (2026-12-02, commit ac8fcd1 + thay đổi chưa commit lúc chạy, container riêng `velxio-issue1` cổng 3081, ảnh ghim digest `b224e202…`):** `pio run -e esp32dev` SUCCESS; **13/13 SIM PASS** (11 kịch bản cũ không đổi). SHA-256 ảnh flash 4 MB gửi vào emulator (artifact `esp32dev`): `81e75495daa0183337f3a12be433295af6f036ad77df09f164c596e61f3f8ebd`; `firmware.factory.bin` 72218b7609ba3102f264be10c2f3561ba51ed2ea69d59306db0826984bbc1d36; `firmware.bin` 11050fa451b1f097657650aac257179b7112f1b5ee703ea4a50ca69cf550b22d; `firmware.elf` 20861ab7051f80fe94e6a691fc6b594983f2f24f70d6af55c12b32b56628783a. Dòng chẩn đoán WDT trong log boot: `WDT init=259 reconf=0 add=0 subscribed=1 armed=1` (kèm `task_wdt: esp_task_wdt_init: TWDT already initialized` và `esp_task_wdt_reset: task not found` như đã ghi ở trên). Watchdog không bị nới (5 s, panic).
 **Lưu ý thời gian (lịch sử, artifact cũ `81e75495…`):** kịch bản 10 chờ `CRYPTO_BENCH iterations=20000`, mất ~67–69 s trên emulator (máy chủ đang tải) nên đã vượt giới hạn cũ 60 s/bước (lần chạy đầu: FAIL do timeout, firmware không lỗi). Mặc định mới là **180 s/bước** (`simulation/velxio/lib.mjs`, `run.mjs`; `STEP_TIMEOUT_MS` vẫn ghi đè được). Chạy `sh simulation/run.sh` KHÔNG ghi đè (container `velxio-issue1`): 13/13 SIM PASS, kịch bản 10 mất 71,6 s; cùng SHA-256 ảnh flash `81e75495daa0183337f3a12be433295af6f036ad77df09f164c596e61f3f8ebd`.
-**Kết quả hiện hành (2026-12-03, bản sửa #18–#22, commit ef6d321 + thay đổi chưa commit lúc chạy):** `sh simulation/run.sh` (container `velxio-issue1` cổng 3081, ảnh ghim digest `b224e202…`): `pio run -e esp32dev` SUCCESS, **13/13 SIM PASS**, ảnh flash 4 MB SHA-256 `c1c3d6084a27c3b99aa2c97fe97b7b8d3a0a04aa1278238b3b9b7b249d23e64d`. Không mô phỏng được lỗi đọc NVS, mất bộ đếm ID, lịch tưới, HTTP và việc gửi job crypto từ hai lõi: các phần đó chỉ kiểm bằng host test.
+**Kết quả hiện hành (2026-12-03, #2 đồng hồ và giới hạn ngày, commit e214c95 + thay đổi chưa commit lúc chạy):** `sh simulation/run.sh` (container `velxio-issue1` cổng 3081, ảnh ghim digest `b224e202…`): `pio run -e esp32dev` SUCCESS, **15/15 SIM PASS**, ảnh flash 4 MB SHA-256 `1a712fc23ce3a7a36d89ad34971f6c44fcd89fb01c663c244350e58b5d5eb886`. Bước `attach-rtc: ds3231` (đặt đầu kịch bản) gắn DS3231 giả lập vào I2C 0x68; giờ ban đầu là giờ máy chủ nên kịch bản phải tự đặt giờ. Các kịch bản khác không có RTC nên gõ `bench on` trước khi bật LED. Không mô phỏng được: bus I2C kẹt, pin RTC hết, lịch tưới tới giờ chạy.
+
+**[ĐÃ THAY THẾ bởi kết quả ở trên; giữ làm lịch sử]** **Kết quả (2026-12-03, bản sửa #18–#22, commit ef6d321 + thay đổi chưa commit lúc chạy):** `sh simulation/run.sh` (container `velxio-issue1` cổng 3081, ảnh ghim digest `b224e202…`): `pio run -e esp32dev` SUCCESS, **13/13 SIM PASS**, ảnh flash 4 MB SHA-256 `c1c3d6084a27c3b99aa2c97fe97b7b8d3a0a04aa1278238b3b9b7b249d23e64d`. Không mô phỏng được lỗi đọc NVS, mất bộ đếm ID, lịch tưới, HTTP và việc gửi job crypto từ hai lõi: các phần đó chỉ kiểm bằng host test.
 
 **[ĐÃ THAY THẾ bởi kết quả ở trên; giữ làm lịch sử]** **Kết quả (2026-12-03, bản sửa #16/#17, commit fc9acce + thay đổi chưa commit):** `sh simulation/run.sh` (container `velxio-issue1` cổng 3081, ảnh ghim digest `b224e202…`): `pio run -e esp32dev` SUCCESS, **13/13 SIM PASS**, ảnh flash 4 MB SHA-256 `89fd74ef6cd7ac9f56c1a71228300ce32e051373b37f27976941d96e2580a7d9`. Mô phỏng KHÔNG kiểm được STOP khi còn task chờ trong hàng đợi (serial từ chối lệnh tưới thứ hai bằng `BUSY`, HTTP không mô phỏng): #16 chỉ được kiểm bằng host test.
 
@@ -105,7 +107,7 @@ node --test simulation/test/mcp-circuit.test.mjs   # ánh xạ diagram.json, kh�
 - `board-esp32-devkit-c-v4` → `wokwi-esp32-devkit-v1` (bố cục chân khác; GPIO25/26 có ở cả hai); `5V` → `VIN`.
 - `wokwi-relay-module` → relay SPDT trần `relay` của Velxio (chân COIL+/COIL−/COM/NO/NC), `coil_voltage=3.3`, `coil_resistance=1000` (cuộn 5 V mặc định kéo ở 75 % = 3,75 V nên chân GPIO 3,3 V không bao giờ đóng được). IN→COIL+, GND→COIL−; dây VCC của module không có chân tương ứng nên **bị bỏ và được liệt kê**. Đây không phải module relay thật.
 - `wokwi-logic-analyzer` (và 3 dây) bị bỏ, được liệt kê: không có trong catalog, runner đã đọc `gpio_change`.
-- Catalog có `pushbutton`, `ds1307`, `ds3231` (nút/RTC có thể thêm sau; chưa thêm). Không bỏ im lặng bất cứ thứ gì: test kiểm mọi dây hoặc được ánh xạ hoặc được liệt kê.
+- Catalog có `pushbutton`, `ds1307`, `ds3231` (`diagram.json` có DS3231; nút chưa thêm). Không bỏ im lặng bất cứ thứ gì: test kiểm mọi dây hoặc được ánh xạ hoặc được liệt kê.
 
 ### Phương án không dùng MCP (fallback)
 `sh simulation/run.sh` (build + chạy kịch bản), `node simulation/velxio/compile.mjs` (biên dịch bằng toolchain Velxio), và nhập tay `garden.vlx` hoặc dựng mạch trong editor. Chưa dùng Playwright để chạy kịch bản mạch; chưa chạy firmware trong editor đã nhập (ngoài phạm vi: kiểm thử firmware thuộc `run.mjs`).
@@ -117,6 +119,7 @@ node --test simulation/test/mcp-circuit.test.mjs   # ánh xạ diagram.json, kh�
 | Lệnh Van B | GPIO26 | Relay 2 chân IN | xanh dương |
 | Nguồn relay (mô phỏng) | 5V (VIN) | Relay 1 VCC, Relay 2 VCC | đỏ |
 | STOP vật lý (mô phỏng) | GPIO34 (chỉ vào, không pull nội) | công tắc `sw_stop` từ 3V3 (contact NC, mặc định đóng = HIGH) + điện trở 10 kΩ `r_stop` xuống GND | vàng |
+| RTC DS3231 | GPIO21 (SDA), GPIO22 (SCL), 3V3, GND | module DS3231 (`rtc`) | trắng/vàng |
 | Mass chung | GND | Relay 1 GND, Relay 2 GND, âm (K) của 2 LED | đen |
 | Nguồn nhánh van (mô phỏng) | 5V | Relay 1 COM, Relay 2 COM | đỏ |
 | Tải van A | Relay 1 NO | điện trở 330 Ω (r1) → LED Van A chân A | cam |
@@ -140,6 +143,8 @@ Nguồn sự thật cho GPIO là `channelGpio()` trong `src/Config.cpp` và `pin
 | 08_fault_lock_persists | `fault` ghi khóa lỗi bền; sau `reboot` `unlock` bị từ chối (SAFETY_FAULT) cho tới khi `clearfault` rồi `unlock` |
 | 12_physical_stop | mở contact GPIO34 khi đang tưới: chân 25/26 = 0, `unlock` = STOP_ACTIVE, đóng lại vẫn STOP_ACTIVE, `rearm` rồi `unlock` OK, không tự chạy lại |
 | 13_stop_held_at_boot | boot với GPIO34 LOW (contact mở/đứt dây): fail-closed, `unlock` = STOP_ACTIVE, `stop=1 latched=1`, chân 25/26 = 0 |
+| 14_no_rtc_refused | không có RTC: `a 5` = CLOCK_INVALID; `bench on` cho bật tay; sau `reboot` lại bị từ chối |
+| 15_rtc_time_and_daily_limit | có RTC: đặt giờ, 10 lượt 60 s rồi `a 5` = DAILY_LIMIT; van B vẫn chạy; sau `reboot` giờ còn đúng và van A vẫn bị từ chối |
 
 Độ trễ dừng: runner ghi từ lúc gửi `stop`/`!` tới lúc GPIO xuống LOW (thời gian của đồng hồ emulator + WebSocket, ~7–9 ms trong lần chạy 2026-12-02) vào `report.json`; giới hạn kiểm tra 1500 ms (`MAX_STOP_LATENCY_MS`). Đây là số mô phỏng, KHÔNG phải độ trễ lệnh→GPIO→relay thật (cần bàn thử, Issue #1/#14).
 

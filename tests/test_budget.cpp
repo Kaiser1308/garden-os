@@ -126,5 +126,34 @@ int main() {
       assert(x.m.createZone(ZoneInput{"A", "", "", x.d1, true, 10, 30, 25, 3}, z) == Status::Ok);
       assert(x.b.usedSec(z) == 0 && x.b.totalSec() == 10); // aggregate still remembers it
       PASS("budget slot and total survive zone deletion"); }
+    { Env x(100); uint32_t id, t = 0; x.clk.t.dayNumber = 500; // a wrong far-future day was recorded
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, t, id) == Status::Ok && x.b.watermarkDay() == 500);
+      assert(x.b.alignDay(499) == Status::Ok && x.b.watermarkDay() == 500 && x.bs.saves == 1); // one day back: the mark stays
+      x.bs.failSave = true; assert(x.b.alignDay(100) == Status::StorageError && x.b.watermarkDay() == 500); x.bs.failSave = false;
+      assert(x.b.alignDay(100) == Status::Ok && x.b.watermarkDay() == 100 && x.bs.rec.day == 100 && x.b.usedSec(x.z1) == 20 && x.bs.rec.entries[0].usedSec == 20);
+      assert(x.b.alignDay(466) == Status::Ok && x.b.watermarkDay() == 100);                    // +366: the normal day change handles it
+      assert(x.b.alignDay(467) == Status::Ok && x.b.watermarkDay() == 467 && x.bs.rec.day == 467 && x.b.usedSec(x.z1) == 20 && x.b.totalSec() == 20); // a mistyped year must not refund anything
+      PASS("setting the clock repairs a far-off day and keeps the seconds already used"); }
+    { Env x; assert(x.b.alignDay(5) == Status::Ok && !x.b.dayKnown() && x.bs.saves == 0); // nothing recorded yet
+      x.bs.corrupt = true; x.b.begin(); assert(x.b.alignDay(5) == Status::StorageError);
+      PASS("aligning the day: no record is fine, a faulted budget is not"); }
+    { Env x; uint32_t id, t = 0; x.clk.ok = false; // LED bench without an RTC
+      assert(!x.q.benchBypass() && x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::ClockInvalid);
+      x.q.setBenchBypass(true);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Scheduled, t, id) == Status::ClockInvalid && !x.f.on[0]);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::Ok && x.f.on[0] && x.b.usedSec(x.z1) == 0 && x.bs.saves == 0);
+      x.q.cancelTask(id, 1000); assert(!x.f.on[0] && x.bs.saves == 0); // nothing reserved, nothing given back
+      x.clk.ok = true; // valid clock: the bypass changes nothing
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, t = 2000, id) == Status::Ok && x.b.usedSec(x.z1) == 20); x.q.tick(t = 30000);
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, t, id) == Status::DailyLimitExceeded);
+      PASS("bench bypass: manual starts only, and only while the clock is invalid"); }
+    { Env x; uint32_t a, s; x.q.setBenchBypass(true); // the clock is lost while a scheduled task waits
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 0, a) == Status::Ok && x.q.enqueue(x.z2, 10, TaskSource::Scheduled, 0, s) == Status::Ok);
+      x.clk.ok = false; x.q.tick(10000);
+      assert(!x.f.on[0] && !x.f.on[1] && x.q.find(s)->status == TaskStatus::Failed && x.q.find(s)->reason == StopReason::ClockInvalid);
+      PASS("bench bypass never lets a waiting scheduled task run"); }
+    { Env x(100); uint32_t id; assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 0, id) == Status::Ok);
+      const int saves = x.bs.saves; assert(!x.b.recoverFromFault() && x.b.usedSec(x.z1) == 10 && x.bs.saves == saves); // not a "reset my quota" command
+      PASS("recovery is refused while the budget is healthy"); }
     printf("%d passed\n", count);
 }

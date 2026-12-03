@@ -1,0 +1,116 @@
+name: '15 RTC: set time, daily limit refuses the 11th minute and survives reboot'
+version: 1
+author: 'Garden OS'
+steps:
+  - attach-rtc: ds3231
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - wait-serial: 'CONFIG zones=2'
+  - write-serial: "time 2026-02-30 10:00:00\n"
+  - wait-serial: 'INVALID'
+  - write-serial: "time 2026-12-03 10:00:00\n"
+  - wait-serial: 'OK time set'
+  - write-serial: "time\n"
+  - wait-serial: 'TIME 2026-12-03 10:0'
+  - wait-serial: 'valid=1 state=ok'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 60\n"
+  - wait-serial: 'OK'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 5\n"
+  - wait-serial: 'DAILY_LIMIT'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - write-serial: "b 5\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 1
+  - write-serial: "reboot\n"
+  - wait-serial: 'REBOOTING'
+  - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'CONFIG zones=2'
+  - delay: 1s
+  - write-serial: "time\n"
+  - wait-serial: 'TIME 2026-12-03 10:'
+  - wait-serial: 'valid=1 state=ok'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "a 5\n"
+  - wait-serial: 'DAILY_LIMIT'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0

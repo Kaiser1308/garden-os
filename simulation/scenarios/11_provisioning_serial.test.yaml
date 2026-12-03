@@ -23,6 +23,8 @@ steps:
   - wait-serial: 'USER_ADD_FAILED INVALID'
   - write-serial: "user_add bob root Zq9-admin-secret\n"
   - wait-serial: 'INVALID'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "wifi_ssid Other\n"
@@ -39,6 +41,8 @@ steps:
       part-id: esp
       name: '25'
       value: 0
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 5\n"

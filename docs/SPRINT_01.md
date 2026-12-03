@@ -32,6 +32,10 @@ Board `esp32dev` là giả định cho DevKit ESP32 cổ điển, không phải 
 | ! | Khóa khi ký tự đến bộ đọc Serial; phần còn lại của dòng bị bỏ qua |
 | zones | In `CONFIG zones=N devices=N rev=N` (cấu hình đã nạp từ NVS) |
 | fault / clearfault | Bench: ghi khóa lỗi bền (unlock → SAFETY_FAULT sau reboot) / xóa khóa lỗi (vẫn LOCKED, cần unlock) |
+| time | In giờ và trạng thái đồng hồ |
+| time 2026-12-03 15:20:00 | Đặt giờ địa phương vào DS3231 (chỉ khi LOCKED) |
+| bench on / bench off | Cho bật LED bằng tay khi chưa có giờ hợp lệ (chỉ khi LOCKED; reboot là mất) |
+| budget_recover | Bỏ bản ghi giới hạn ngày bị hỏng; quên lượng đã tưới hôm nay |
 | stack | In `STACK_FREE_MIN n`: stack trống tối thiểu của loop task |
 
 Mỗi lần boot đều LOCKED, cần unlock chủ động. Không nhận yêu cầu mới khi đang chạy. Không có hàng đợi ở bản này. Gửi mỗi lệnh trên một dòng. Với `!`, kết thúc bằng newline trước khi gửi lệnh tiếp. Nếu TX buffer đầy, phản hồi có thể bị bỏ qua; hỏi status lại.
@@ -39,7 +43,7 @@ Mỗi lần boot đều LOCKED, cần unlock chủ động. Không nhận yêu c
 ## 4. Kiểm thử
 Chạy `sh tests/run.sh` trên Linux/macOS hoặc môi trường có C++ compiler tương thích. Test kiểm tra logic engine giả lập, không kiểm tra GPIO vật lý, Serial, toolchain ESP32 hay khả năng đóng van.
 
-Thử trên board: status (LOCKED), a 5 (từ chối), unlock, a 5 (LED A sáng), b 5 ngay trong 5 giây (BUSY), đợi LED tắt, b 10, stop, lock, a 5 (từ chối), unlock, b 10 rồi nhấn EN/reset (cả LED tắt, LOCKED). Thử `!` trong lúc LED sáng.
+Thử trên board (không có DS3231 thì gõ `bench on` trước mỗi lần `unlock` đầu tiên sau boot): status (LOCKED), a 5 (từ chối), unlock, a 5 (LED A sáng), b 5 ngay trong 5 giây (BUSY), đợi LED tắt, b 10, stop, lock, a 5 (từ chối), unlock, b 10 rồi nhấn EN/reset (cả LED tắt, LOCKED). Thử `!` trong lúc LED sáng.
 
 ## 5. Giới hạn và bước tiếp theo
 - `millis()` dùng để đo thời lượng; engine không dùng delay. Deadline được kiểm tra trong loop, không bảo đảm thời gian đóng độc lập nếu CPU treo. Chưa có watchdog chuyên biệt hoặc ngắt nguồn vật lý.

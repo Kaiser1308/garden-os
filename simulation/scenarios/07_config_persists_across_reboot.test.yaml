@@ -4,6 +4,8 @@ author: 'Garden OS'
 steps:
   - wait-serial: 'GARDEN_OS_BOOT'
   - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 20\n"
@@ -30,6 +32,8 @@ steps:
   - wait-serial: 'LOCKED zone=-'
   - write-serial: "a 5\n"
   - wait-serial: 'LOCKED'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "b 5\n"

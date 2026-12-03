@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-Status 2026-12-02 (commit 01d4fda): M0–M3 host-tested; M4a/M4b safety + M5a/M5b storage host-tested; M5c boot wiring in firmware (supervisor, queue, scheduler, NVS config/schedule/lock stores, task watchdog) verified in simulation; M6a API service, M6b-1 HTTP parser, M6b-2 crypto adapters, M6c gateway/provisioning/network task done at host + build + simulation level. Latest verified (2026-12-02, Issue #1 branch): `pio run -e esp32dev` PASS, simulation 13/13 PASS (esp32dev binary, 160 MHz; includes physical STOP scenarios 12/13; simulation only, no Wi-Fi/HTTP; older 11/11 esp32dev_sim figures below are historical). Physical STOP GPIO34 is now read in firmware (bench-only, fail-closed, never auto-resumes; not measured on hardware). Not attached in firmware: RTC/NTP and daily budget. No hardware or hydraulic trials. The per-milestone reports below are historical (written at the time; later notes supersede them).
+Status 2026-12-02 (commit 01d4fda): M0–M3 host-tested; M4a/M4b safety + M5a/M5b storage host-tested; M5c boot wiring in firmware (supervisor, queue, scheduler, NVS config/schedule/lock stores, task watchdog) verified in simulation; M6a API service, M6b-1 HTTP parser, M6b-2 crypto adapters, M6c gateway/provisioning/network task done at host + build + simulation level. Latest verified (2026-12-02, Issue #1 branch): `pio run -e esp32dev` PASS, simulation 15/15 PASS (2026-12-03, esp32dev binary, 160 MHz; includes physical STOP scenarios 12/13; simulation only, no Wi-Fi/HTTP; older 11/11 esp32dev_sim figures below are historical). Physical STOP GPIO34 is now read in firmware (bench-only, fail-closed, never auto-resumes; not measured on hardware). DS3231 clock and daily budget are attached (#2, not run on hardware); NTP is not. No hardware or hydraulic trials. The per-milestone reports below are historical (written at the time; later notes supersede them).
 
 ## Issue map và thứ tự phụ thuộc (cập nhật 2026-12-03)
 
@@ -9,7 +9,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | Issue | Ưu tiên | Trạng thái | Bị chặn bởi |
 |---|---|---|---|
 | #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
-| #2 DS3231/NTP + ngân sách ngày bền | P0 | Chưa gắn: main.cpp dùng NullClock, không attach Budget | không |
+| #2 DS3231/NTP + ngân sách ngày bền | P0 | Một phần (2026-12-03): DS3231 (đặt giờ qua USB) và giới hạn ngày bền đã gắn trong firmware; host test + mô phỏng 15/15. Thiết kế: `docs/superpowers/specs/2026-12-03-rtc-daily-budget-design.md`. NTP để sau. CHƯA chạy trên DS3231/board thật; chưa có giới hạn tổng mọi vùng; phải đặt giới hạn thật cho từng vùng trước khi dùng nước, và bỏ `bench on` cùng lúc với chặn LED | board thật (chủ sở hữu) |
 | #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 đã đóng; hai mục còn lại chuyển sang #14 | #14 |
 | #4 Runner Velxio + cổng CI | P1 | Đã đóng (2026-12-03): ảnh ghim digest, loopback, bất biến liên tục, PASS/FAIL/BLOCKED + report.json; chủ sở hữu xác nhận đã huỷ token Wokwi. CHƯA kiểm: chạy lại hoàn toàn offline; job mô phỏng `workflow_dispatch` chưa từng chạy trên GitHub | không |
 | #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); chưa benchmark trên board | không |
@@ -138,7 +138,7 @@ Flow meter (V1.1), soil/mưa (V2), tank/pump (deferred due site), S3 voice over 
 - Commanded-time accounting only; not water volume. No flow sensor.
 - Store is a mock: nothing durable on the device until M5. `main.cpp` is not wired to TaskManager/budget.
 - 16 budget slots: deleted zones keep a slot (and the aggregate total) until the day rolls, preventing reset-by-recreate; when full, new zones are denied (`LimitReached`).
-- A clock jumping far forward advances the watermark and cannot be undone except by `recoverFromFault()`; no sanity bound on forward jumps yet.
+- (Historical; since #2, setting the clock moves a far-off watermark back and keeps the used seconds, and far-off times are refused at boot.) A clock jumping far forward advances the watermark and cannot be undone except by `recoverFromFault()`; no sanity bound on forward jumps yet.
 - A queued task is not charged until dispatch; two queued tasks may both pass the pre-check, the second fails at dispatch if the limit is hit.
 - Release uses the `now` supplied by the caller; the `config changed` path does not refund because it has no timestamp (conservative).
 
