@@ -64,7 +64,7 @@ Status TaskManager::validate(const char* zoneId, uint32_t& seconds) const {
     return Status::Ok;
 }
 
-Status TaskManager::enqueue(const char* zoneId, uint32_t seconds, TaskSource source, uint32_t now, uint32_t& outTaskId) {
+Status TaskManager::enqueue(const char* zoneId, uint32_t seconds, TaskSource source, uint32_t now, uint32_t& outTaskId, const char* scheduleId) {
     tick(now); // flushes stale state first (lock epoch, finished tasks, expiry)
     if (engine_.state() == State::Locked) return Status::SystemLocked;
     if (source == TaskSource::Scheduled && paused_) return Status::Paused;
@@ -83,6 +83,7 @@ Status TaskManager::enqueue(const char* zoneId, uint32_t seconds, TaskSource sou
     memset(&t, 0, sizeof t);
     t.id = ++nextId_; t.seq = nextSeq_++;
     memcpy(t.zoneId, zoneId, strnlen(zoneId, kIdLen - 1)); // validated: zone exists, so ID fits
+    if (scheduleId) strncpy(t.scheduleId, scheduleId, kIdLen - 1);
     t.source = source; t.status = TaskStatus::Queued; t.durationSec = seconds; t.enqueuedMs = now;
     outTaskId = t.id;
     dispatch(now);
@@ -212,6 +213,17 @@ void TaskManager::setAutomationPaused(bool paused, uint32_t now) {
 void TaskManager::onZoneCritical(const char* zoneId) {
     cancelQueuedWhere(zoneId, false, StopReason::ConfigChanged);
     if (hasActive_ && sameId(active_.zoneId, zoneId)) {
+        engine_.stop();
+        finish(active_, TaskStatus::Cancelled, StopReason::ConfigChanged); hasActive_ = false;
+    }
+}
+
+void TaskManager::cancelSchedule(const char* id) {
+    for (size_t i = 0; i < count_;) {
+        if (!sameId(queue_[i].scheduleId, id)) { ++i; continue; }
+        Task t = queue_[i]; removeAt(i); finish(t, TaskStatus::Cancelled, StopReason::ConfigChanged);
+    }
+    if (hasActive_ && sameId(active_.scheduleId, id)) {
         engine_.stop();
         finish(active_, TaskStatus::Cancelled, StopReason::ConfigChanged); hasActive_ = false;
     }

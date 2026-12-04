@@ -1,4 +1,4 @@
-# REST API contract V1 (service layer implemented and host-tested; no HTTP transport yet)
+# REST API contract V1 (implemented and host-tested; never served from a real board)
 
 Base `/api/v1`, HTTP JSON UTF-8 on trusted LAN, mDNS `garden.local` with IP fallback. snake_case, seconds, ISO8601. Resource and command APIs separated. No arbitrary GPIO endpoints. All mutations serialized via services. Proposed routes (35):
 
@@ -6,7 +6,8 @@ Base `/api/v1`, HTTP JSON UTF-8 on trusted LAN, mDNS `garden.local` with IP fall
 |---|---|---|
 | GET | /system/status | System mode, clock, connectivity, active task, queue, revision |
 | GET | /system/info | Firmware, board, heap, flash, uptime |
-| GET, PUT | /system/config | Read/update validated settings, revision required for PUT |
+| GET | /system/config | Fixed limits (read-only; there are no writable system settings yet) |
+| POST | /system/time | Set the DS3231 (admin, only while locked) |
 | POST | /system/pause | Pause automatic schedules |
 | POST | /system/resume | Enable schedules, no catch-up |
 | POST | /system/stop | Global stop and lock |
@@ -46,8 +47,16 @@ Admin CRUD/config/diagnostics, operator status/manual/stop/pause/resume; unlock 
 
 ## Implemented in M6a (src/Api.cpp, host-tested; see docs/ROADMAP.md)
 Transport-independent `ApiService::handle(request, now, response)`; the HTTP server (trusted LAN only) is a later step.
-- Routes: auth login/logout/session; system status/stop/unlock/pause/resume; devices and zones list/get/create/update/delete; irrigation start/stop/status; tasks list/get/cancel; logs (offset/limit, max 20 per page). **Not yet:** /system/info, /system/config, automations (+run), /logs/:id.
+- Routes: auth login/logout/session; system status/stop/unlock/pause/resume; devices and zones list/get/create/update/delete; irrigation start/stop/status; tasks list/get/cancel; logs (offset/limit, max 20 per page).
 - Request schemas are flat JSON (proposed): zone = name, description?, icon?, device_id, enabled, default_duration_sec, max_duration_sec, daily_limit_sec, priority; device = name, channel, enabled; PUT adds config_revision; DELETE takes `?config_revision=N` (chosen approach); start = zone_id, duration_sec?, request_id?.
 - Roles (proposed): operator = read, start/stop, cancel tasks, system stop/pause/resume; admin = also CRUD and **unlock**. Extra codes: REQUEST_ID_CONFLICT, RATE_LIMITED, PAYLOAD_TOO_LARGE, TASK_NOT_FOUND, SAFETY_FAULT, STOP_ACTIVE, PAUSED, DEVICE_DISABLED, CHANNEL_IN_USE, LIMIT_REACHED, METHOD_NOT_ALLOWED, NOT_FOUND. Semantic validation errors are 422, malformed JSON 400.
 - Auth: bearer token (32 hex from RNG), 4 sessions without eviction, 30 min idle timeout, 5 failed logins => 30 s lock (global), hashes compared in constant time. Password hashing and RNG are injected interfaces (ESP32: PBKDF2-HMAC-SHA256 + hardware RNG, **not yet written**); no default users, no embedded secrets; provisioning is not exposed over the API yet.
 - request_id: 8-slot RAM dedupe; same id + payload returns the same task without a new start; same id + different payload = 409 REQUEST_ID_CONFLICT. If the task has already left the 16-entry task history: 409 REQUEST_ALREADY_PROCESSED with `data.task_id`, never a second start. Retention = the last 8 accepted starts that carried a request_id; a refused start is not remembered and may be retried. Lost on reboot; `boot_id` is in /system/status so clients never replay a start across a boot.
+
+## Automations, system and web page (Issue #7, host-tested)
+- Automation JSON is flat, in and out: `{"zone_id":"zone_001","enabled":true,"time":"06:00","days":"135","duration_sec":30}`; `days` = digits 1 (Monday) to 7 (Sunday). One weekly trigger and one irrigate action; the only conditions are the built-in ones (zone and device enabled, daily limit, clock, safety). Unknown fields are refused with 422, so a client never believes a condition is enforced. IDs are `sched_NNN`.
+- PUT carries `schedule_revision` in the body, DELETE in the query; a stale one is 409 REVISION_CONFLICT with the current value. It is computed from the stored schedules, separate from `config_revision`. Admin writes; any role reads and may call `/run` (same checks as a manual start, optional `request_id`; a disabled automation is 409 AUTOMATION_DISABLED).
+- Editing, disabling or deleting an automation first stops and cancels the runs it started (no budget refund). A failed save leaves the old schedule in force; the cancelled run does not resume.
+- `/system/status` also has `time` (null when the clock is not valid), `clock_valid`, `schedule_revision`; a running task has `remaining_sec` (commanded time, not water flow). `/system/info` is admin only. `/system/time` takes `{"time":"YYYY-MM-DD HH:MM:SS"}` (UTC+7).
+- Log events use names (`type`, `status`, `reason`), `/logs/:id` takes the event `seq`; `zone_id` is present only while the task is among the last 16.
+- `GET /` returns the web page without login (no data in it). There is no API call to rearm after a physical STOP (release it, then power-cycle or use serial `rearm`) or to clear a fault (serial only).

@@ -51,19 +51,38 @@ Status Scheduler::restore(const ScheduleState& l) {
     return Status::Ok;
 }
 
-Status Scheduler::add(const ScheduleInput& in, char (&outId)[kIdLen]) {
+Status Scheduler::check(const ScheduleInput& in) const {
     if (!in.zoneId || in.weekdayMask == 0 || (in.weekdayMask & 0x80) || in.minuteOfDay >= 1440) return Status::InvalidPayload;
     const ZoneConfig* z = cfg_.findZone(in.zoneId);
     if (!z) return Status::ZoneNotFound;
-    if (in.durationSec == 0 || in.durationSec > z->maxSec) return Status::InvalidDuration;
+    return in.durationSec == 0 || in.durationSec > z->maxSec ? Status::InvalidDuration : Status::Ok;
+}
+void Scheduler::fill(Schedule& s, const ScheduleInput& in) {
+    memset(s.zoneId, 0, kIdLen); strncpy(s.zoneId, in.zoneId, kIdLen - 1); // checked: the zone exists, so the ID fits
+    s.weekdayMask = in.weekdayMask; s.minuteOfDay = in.minuteOfDay; s.durationSec = in.durationSec; s.enabled = in.enabled;
+}
+uint32_t Scheduler::revision() const {
+    uint32_t h = 2166136261u ^ nextId_;
+    auto mix = [&h](uint32_t v) { for (int i = 0; i < 4; ++i, v >>= 8) h = (h ^ (v & 255)) * 16777619u; };
+    for (size_t i = 0; i < count_; ++i) {
+        const Schedule& s = s_[i];
+        for (const char* p = s.id; *p; ++p) mix(static_cast<unsigned char>(*p));
+        for (const char* p = s.zoneId; *p; ++p) mix(static_cast<unsigned char>(*p));
+        mix(s.weekdayMask); mix(s.minuteOfDay); mix(s.durationSec); mix(s.enabled ? 1 : 0);
+    }
+    return h;
+}
+
+Status Scheduler::add(const ScheduleInput& in, char (&outId)[kIdLen]) {
+    const Status v = check(in);
+    if (v != Status::Ok) return v;
     if (count_ >= kMaxSchedules) return Status::LimitReached;
     if (nextId_ >= 999999u) return Status::IdExhausted;
     const size_t oldCount = count_; const uint32_t oldNext = nextId_;
     Schedule& s = s_[count_++];
     memset(&s, 0, sizeof s);
     snprintf(s.id, kIdLen, "sched_%03u", static_cast<unsigned>(++nextId_)); // never reused
-    memcpy(s.zoneId, z->id, kIdLen);
-    s.weekdayMask = in.weekdayMask; s.minuteOfDay = in.minuteOfDay; s.durationSec = in.durationSec; s.enabled = in.enabled;
+    fill(s, in);
     if (!persist()) { count_ = oldCount; nextId_ = oldNext + 1; return Status::StorageError; } // ID stays burned in RAM
     memcpy(outId, s.id, kIdLen);
     return Status::Ok;
@@ -72,8 +91,21 @@ const Schedule* Scheduler::find(const char* id) const {
     for (size_t i = 0; i < count_; ++i) if (sameId(s_[i].id, id)) return &s_[i];
     return nullptr;
 }
+Status Scheduler::update(const char* id, const ScheduleInput& in) {
+    for (size_t i = 0; i < count_; ++i) if (sameId(s_[i].id, id)) {
+        const Status v = check(in);
+        if (v != Status::Ok) return v;
+        tasks_.cancelSchedule(id);
+        const Schedule old = s_[i];
+        fill(s_[i], in);
+        if (!persist()) { s_[i] = old; return Status::StorageError; }
+        return Status::Ok;
+    }
+    return Status::ScheduleNotFound;
+}
 Status Scheduler::remove(const char* id) {
     for (size_t i = 0; i < count_; ++i) if (sameId(s_[i].id, id)) {
+        tasks_.cancelSchedule(id);
         if (storage_) { // durable first: a failed save leaves the schedule in force, in RAM as on disk
             ScheduleState st; snapshot(st);
             for (size_t j = i; j + 1 < count_; ++j) st.s[j] = st.s[j + 1];
@@ -106,7 +138,7 @@ unsigned Scheduler::poll(uint32_t nowMs) {
         const Schedule& s = s_[i];
         if (!s.enabled || s.minuteOfDay != t.minuteOfDay || !(s.weekdayMask & (1u << t.weekday))) continue;
         uint32_t id;
-        if (tasks_.enqueue(s.zoneId, s.durationSec, TaskSource::Scheduled, nowMs, id) == Status::Ok) ++fired; else ++skipped_;
+        if (tasks_.enqueue(s.zoneId, s.durationSec, TaskSource::Scheduled, nowMs, id, s.id) == Status::Ok) ++fired; else ++skipped_;
     }
     return fired; // no catch-up: minutes skipped by a forward clock jump are not replayed
 }

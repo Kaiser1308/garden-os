@@ -10,3 +10,7 @@ Dashboard: zone/device/automation counts, active task, next schedule, commanded 
 
 ## Frontend architecture
 `index.html`, `styles/tokens.css`, `layout.css`, `components.css`, `js/app.js`, `router.js`, `api.js`, `store.js`, `components/`, `pages/{operator,dashboard,zones,devices,automations,tasks,logs,diagnostics,settings}.js`, `assets/icons.svg`. This is a plan, not shipped frontend. Poll status ~2s, other health 5–10s, reduce background. No credential logging. Distinguish command accepted, relay commanded, and actual water flow (unverified). Display Vietnamese error messages with stable internal codes.
+
+## Shipped page (2026-12-04, simulation only)
+One file, `web/index.html` (about 29 KB), built into the firmware instead of LittleFS: one image to flash, and the page always matches the API. Tabs: Tưới, Lịch, Nhật ký, Cài đặt (admin). Differences from the plan above: no separate files or router; when the connection is lost, start is disabled but stop buttons still try and say clearly when they fail; no diagnostics page beyond one line in Cài đặt; Wi-Fi and accounts stay USB-serial only.
+Try it on a computer: `sh simulation/web/run.sh`. Browser test: `simulation/web/ui.test.mjs`.

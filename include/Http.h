@@ -54,11 +54,16 @@ public:
     bool feed(const uint8_t* d, size_t n, uint32_t now);       // true when a response is ready
     bool poll(uint32_t now);                                   // timeouts
     bool ready() const { return ready_; }
+    // The web page (flash, not copied) answers GET / without login; every command it sends still needs a session.
+    void setPage(const char* html, size_t n) { page_ = html; pageLen_ = n; }
     const char* response() const { return out_; }
     size_t responseLen() const { return outLen_; }
+    const char* tail() const { return page_; }                 // send right after response()
+    size_t tailLen() const { return tailLen_; }
 private:
     ApiHandler& api_; HttpRequestParser parser_;
     ApiResponse apiResp_; char out_[kApiRespMax + 320]; size_t outLen_ = 0; bool ready_ = false;
+    const char* page_ = nullptr; size_t pageLen_ = 0, tailLen_ = 0;
     void finish(uint32_t now);
 };
 }

@@ -31,7 +31,9 @@ struct Env {
     }
     int call(const char* method, const char* path, const char* body = nullptr, const char* tok = nullptr, const char* query = nullptr) {
         ApiRequest req{method, path, query, body, body ? strlen(body) : 0, tok};
-        api.handle(req, now, r); return r.status; }
+        api.handle(req, now, r);
+        for (const char* bad : {":,", ",,", "{,", "[,", ",}", ",]", "}\"", "]\"", "}{", "null\""}) assert(!strstr(r.body, bad)); // every answer is well-formed JSON
+        return r.status; }
     bool has(const char* s) const { return strstr(r.body, s) != nullptr; }
     void login(const char* u, const char* p, char (&tok)[33]) {
         std::string b = std::string("{\"username\":\"") + u + "\",\"password\":\"" + p + "\"}";
@@ -249,5 +251,63 @@ int main() {
         assert(x.call("POST", "/api/v1/irrigation/start", b.c_str(), x.opTok) == 202); x.now += 1000; x.q.tick(x.now); }
       assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && !x.has("task_001")); // documented limit: r0 has been forgotten
       PASS("request_id retention is exactly the last kDedupeSlots accepted starts; refused starts can be retried"); }
+    { Env x; struct Clk : WallClock { bool valid() const override { return true; } LocalTime now() const override { return LocalTime{0, 300, 100}; } } clk;
+      struct SStore : ScheduleStorage { bool fail = false; bool save(const ScheduleState&) override { return !fail; } } ss;
+      struct Port : SystemPort { Status next = Status::Ok; std::string got; bool ok = true; bool clockValid() override { return ok; } void localTime(char (&o)[20]) override { strcpy(o, "2026-12-04 06:00:00"); }
+          Status setLocalTime(const char* s) override { got = s; return next; } uint32_t freeHeap() override { return 1234; } } port;
+      Scheduler sc(x.m, x.q, clk); sc.setStorage(&ss); x.m.addObserver(&sc);
+      assert(x.call("GET", "/api/v1/automations", nullptr, x.adminTok) == 404); x.api.attach(sc, port);
+      const std::string z = x.mkZone(x.mkDevice(0)), P = "/api/v1/automations";
+      auto body = [&](const char* time, const char* days, int dur, const std::string& zone, const std::string& extra = "") {
+          return "{\"zone_id\":\"" + zone + "\",\"enabled\":true,\"time\":\"" + time + "\",\"days\":\"" + days + "\",\"duration_sec\":" + std::to_string(dur) + extra + "}"; };
+      auto rev = [&]() { return ",\"schedule_revision\":" + std::to_string(sc.revision()); };
+      assert(x.call("POST", P.c_str(), body("06:00", "135", 10, z).c_str()) == 401 && x.call("POST", P.c_str(), body("06:00", "135", 10, z).c_str(), x.opTok) == 403);
+      for (const char* t : {"6:00", "24:00", "06:60", "06-00", "", "06:000"}) assert(x.call("POST", P.c_str(), body(t, "1", 10, z).c_str(), x.adminTok) == 422);
+      for (const char* d : {"", "0", "8", "11", "a"}) assert(x.call("POST", P.c_str(), body("06:00", d, 10, z).c_str(), x.adminTok) == 422);
+      assert(x.call("POST", P.c_str(), body("06:00", "1", 31, z).c_str(), x.adminTok) == 422 && x.has("INVALID_DURATION"));
+      assert(x.call("POST", P.c_str(), body("06:00", "1", 10, "zone_099").c_str(), x.adminTok) == 404 && x.has("ZONE_NOT_FOUND"));
+      assert(x.call("POST", P.c_str(), body("06:00", "1", 10, z, ",\"if_rain\":false").c_str(), x.adminTok) == 422); // unknown condition
+      ss.fail = true; assert(x.call("POST", P.c_str(), body("06:00", "1", 10, z).c_str(), x.adminTok) == 500 && sc.count() == 0); ss.fail = false;
+      assert(x.call("POST", P.c_str(), body("06:05", "531", 10, z).c_str(), x.adminTok) == 201); const std::string id = x.idOf(), one = P + "/" + id;
+      assert(x.call("GET", P.c_str(), nullptr, x.opTok) == 200 && x.has("\"time\":\"06:05\",\"days\":\"135\",\"duration_sec\":10") && x.has("schedule_revision"));
+      PASS("automations: create validates everything, needs admin, and is durable or nothing");
+      const std::string stale = rev();
+      assert(x.call("PUT", one.c_str(), body("07:00", "7", 12, z).c_str(), x.adminTok) == 422); // revision required
+      assert(x.call("PUT", one.c_str(), body("07:00", "7", 12, z, rev()).c_str(), x.adminTok) == 200 && sc.find(id.c_str())->minuteOfDay == 420 && sc.find(id.c_str())->weekdayMask == 0x40);
+      assert(x.call("PUT", one.c_str(), body("08:00", "7", 12, z, stale).c_str(), x.adminTok) == 409 && x.has("REVISION_CONFLICT") && sc.find(id.c_str())->minuteOfDay == 420);
+      ss.fail = true; assert(x.call("PUT", one.c_str(), body("08:00", "7", 12, z, rev()).c_str(), x.adminTok) == 500 && sc.find(id.c_str())->minuteOfDay == 420); ss.fail = false;
+      const std::string run = one + "/run";
+      assert(x.call("POST", run.c_str(), nullptr, x.opTok) == 409 && x.has("SYSTEM_LOCKED")); x.unlock();
+      x.stop.down = true; assert(x.call("POST", run.c_str(), nullptr, x.opTok) == 409 && x.has("STOP_ACTIVE") && x.f.energize_ == 0); x.stop.down = false; x.sup.enforceStop(x.now); assert(x.sup.rearm(x.now) == Status::Ok); x.unlock();
+      assert(x.call("POST", run.c_str(), "{\"request_id\":\"r1\"}", x.opTok) == 202 && x.has(id.c_str()) && x.has("\"remaining_sec\":12") && x.f.on[0]);
+      assert(x.call("POST", run.c_str(), "{\"request_id\":\"r1\"}", x.opTok) == 202 && x.f.energize_ == 1);
+      x.now += 5000; assert(x.call("GET", "/api/v1/system/status", nullptr, x.opTok) == 200 && x.has("\"remaining_sec\":7") && x.has("\"time\":\"2026-12-04 06:00:00\""));
+      std::string off = body("07:00", "7", 12, z, rev()); off.replace(off.find("true"), 4, "false");
+      assert(x.call("PUT", one.c_str(), off.c_str(), x.adminTok) == 200 && !x.f.on[0]); // disabling stops its run
+      assert(x.call("POST", run.c_str(), nullptr, x.opTok) == 409 && x.has("AUTOMATION_DISABLED"));
+      assert(x.call("DELETE", one.c_str(), nullptr, x.adminTok) == 422 && x.call("DELETE", one.c_str(), nullptr, x.adminTok, "schedule_revision=1") == 409);
+      assert(x.call("DELETE", one.c_str(), nullptr, x.opTok, ("schedule_revision=" + std::to_string(sc.revision())).c_str()) == 403);
+      assert(x.call("DELETE", one.c_str(), nullptr, x.adminTok, ("schedule_revision=" + std::to_string(sc.revision())).c_str()) == 200 && sc.count() == 0);
+      assert(x.call("GET", one.c_str(), nullptr, x.adminTok) == 404 && x.has("AUTOMATION_NOT_FOUND"));
+      PASS("automations: edit, stale revision, failed save, run now, disable, delete");
+      assert(x.call("GET", "/api/v1/system/config", nullptr, x.opTok) == 200 && x.has("\"max_session_sec\":60") && x.has("\"channels\":[0,1]") && x.call("PUT", "/api/v1/system/config", "{}", x.adminTok) == 405);
+      assert(x.call("GET", "/api/v1/system/info", nullptr, x.opTok) == 403 && x.call("GET", "/api/v1/system/info", nullptr, x.adminTok) == 200 && x.has("1234"));
+      const char* t = "{\"time\":\"2026-12-04 07:00:00\"}";
+      assert(x.call("POST", "/api/v1/system/time", t, x.opTok) == 403 && x.call("POST", "/api/v1/system/time", t, x.adminTok) == 409 && x.has("NOT_LOCKED") && port.got.empty());
+      x.call("POST", "/api/v1/system/stop", nullptr, x.adminTok);
+      assert(x.call("POST", "/api/v1/system/time", t, x.adminTok) == 200 && port.got == "2026-12-04 07:00:00"); port.next = Status::ClockInvalid;
+      assert(x.call("POST", "/api/v1/system/time", t, x.adminTok) == 503 && x.has("RTC_ERROR"));
+      port.ok = false; assert(x.call("GET", "/api/v1/system/status", nullptr, x.opTok) == 200 && x.has("\"active_task\":null,\"schedule_revision\"") && x.has("\"time\":null"));
+      PASS("system config, info and clock: roles, read-only limits, time only while locked");
+      assert(x.call("GET", "/api/v1/logs/1", nullptr, x.opTok) == 200 && x.has("\"type\":\"unlocked\"") && x.call("GET", "/api/v1/logs/99999", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/logs/01", nullptr, x.opTok) == 404);
+      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok) == 200 && x.has("\"status\":\"cancelled\",\"reason\":\"config_changed\",\"zone_id\":\"" ));
+      for (size_t i = 0; i < kMaxSchedules; ++i) assert(x.call("POST", P.c_str(), body("06:05", "1234567", 10, z).c_str(), x.adminTok) == 201);
+      assert(x.call("POST", P.c_str(), body("06:05", "1", 10, z).c_str(), x.adminTok) == 409 && x.has("LIMIT_REACHED") && x.call("GET", P.c_str(), nullptr, x.opTok) == 200);
+      for (uint32_t i = 0; i < kLogPageMax; ++i) x.log.add(EventType::TaskFinished, "task_999999", (uint8_t)TaskStatus::Cancelled, (uint8_t)StopReason::DailyLimitReached, 0xFFFFFFFFu);
+      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, ("offset=" + std::to_string(x.log.size() - kLogPageMax)).c_str()) == 200);
+      const std::string q31 = [] { std::string s; for (int i = 0; i < 31; ++i) s += "\\\""; return s; }(), q63 = q31 + q31 + "\\\"", d2 = x.mkDevice(1); // every character is escaped; only two channels exist, so two zones is the most
+      assert(x.call("POST", "/api/v1/zones", ("{\"name\":\"" + q31 + "\",\"description\":\"" + q63 + "\",\"device_id\":\"" + d2 + "\",\"enabled\":true,\"default_duration_sec\":60,\"max_duration_sec\":60,\"daily_limit_sec\":86400,\"priority\":9}").c_str(), x.adminTok) == 201);
+      assert(x.call("GET", "/api/v1/zones", nullptr, x.opTok) == 200 && (strlen(x.r.body) - 60) / 2 * kMaxZones < kApiRespMax);
+      PASS("log detail; the longest zone, automation and log lists fit in one response"); }
     printf("%d passed\n", count);
 }

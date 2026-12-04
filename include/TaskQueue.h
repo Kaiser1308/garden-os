@@ -27,6 +27,7 @@ struct Task {
     uint32_t enqueuedMs, startedMs;
     uint32_t seq;
     uint32_t reservedSec, reservedDay; // M4: budget charged before energizing (0 when no budget attached)
+    char scheduleId[kIdLen];     // schedule this run came from (timed or "run now"), else empty
 };
 
 // Asked right before a valve opens (the durable reservation before it can take a while).
@@ -43,7 +44,7 @@ public:
 
     // Validates, queues, and (if the engine is free) dispatches immediately. seconds==0 -> zone default.
     // Manual and scheduled tasks both pass here; no start bypasses it.
-    Status enqueue(const char* zoneId, uint32_t seconds, TaskSource source, uint32_t now, uint32_t& outTaskId);
+    Status enqueue(const char* zoneId, uint32_t seconds, TaskSource source, uint32_t now, uint32_t& outTaskId, const char* scheduleId = nullptr);
     // Call often from the main loop. Ticks the engine, expires, completes and dispatches.
     void tick(uint32_t now);
 
@@ -61,6 +62,7 @@ public:
     // STOP paths never allocate and never depend on queue capacity.
     Status cancelTask(uint32_t taskId, uint32_t now);      // queued -> cancelled; running -> stop
     void stopZone(const char* zoneId, uint32_t now);       // ordinary STOP: running + queued tasks of that zone
+    void cancelSchedule(const char* scheduleId);           // its schedule was edited or deleted: like onZoneCritical, never refunded
     void stopAll(uint32_t now);                            // ordinary STOP of everything: no lock, never dispatches
     void emergencyStop(uint32_t now);                      // global STOP: lock engine, cancel everything
     void setAutomationPaused(bool paused, uint32_t now);   // pause: cancels queued scheduled, stops scheduled active

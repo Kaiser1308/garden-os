@@ -9,9 +9,11 @@
 #include "EventLog.h"
 #include "Json.h"
 #include "Safety.h"
+#include "Scheduler.h"
 #include "TaskQueue.h"
 namespace garden {
 
+constexpr const char* kFirmwareVersion = "0.1.0-alpha";
 constexpr size_t kApiBodyMax = 8192;     // request body cap (413 above)
 constexpr size_t kApiRespMax = 4096;
 constexpr size_t kMaxUsers = 4;
@@ -86,11 +88,22 @@ struct ApiRequest {
 };
 struct ApiResponse { int status = 500; char body[kApiRespMax]; };
 
+// What the API needs from the board (clock and diagnostics). Called with the firmware lock held, like everything else here.
+class SystemPort {
+public:
+    virtual ~SystemPort() = default;
+    virtual bool clockValid() = 0;
+    virtual void localTime(char (&out)[20]) = 0;          // "YYYY-MM-DD HH:MM:SS"
+    virtual Status setLocalTime(const char* s) = 0;       // InvalidPayload | ClockInvalid (chip not written) | StorageError | Ok
+    virtual uint32_t freeHeap() = 0;
+};
+
 class ApiHandler { public: virtual ~ApiHandler() = default; virtual void handle(const ApiRequest& req, uint32_t now, ApiResponse& out) = 0; };
 class ApiService : public ApiHandler {
 public:
     ApiService(ConfigManager& cfg, TaskManager& tasks, SafetySupervisor& safety, EventLog& log, AuthService& auth, RandomSource& rng)
         : cfg_(cfg), tasks_(tasks), safety_(safety), log_(log), auth_(auth), rng_(rng) {}
+    void attach(Scheduler& sched, SystemPort& port) { sched_ = &sched; port_ = &port; } // without it those routes answer 404
     // Draws the boot ID (clients must never replay a start across a boot). Call once after boot.
     void begin();
     uint32_t bootId() const { return bootId_; }
@@ -99,6 +112,7 @@ public:
     void handleLogin(const ApiRequest& req, const LoginPre& pre, uint32_t now, ApiResponse& out) { pre_ = &pre; handle(req, now, out); pre_ = nullptr; }
 private:
     ConfigManager& cfg_; TaskManager& tasks_; SafetySupervisor& safety_; EventLog& log_; AuthService& auth_; RandomSource& rng_;
+    Scheduler* sched_ = nullptr; SystemPort* port_ = nullptr;
     uint32_t bootId_ = 0; const LoginPre* pre_ = nullptr;
     struct Dedupe { bool used; char reqId[24]; uint32_t hash; uint32_t taskId; };
     Dedupe dedupe_[kDedupeSlots] = {}; size_t dedupeNext_ = 0;

@@ -134,6 +134,17 @@ DurableWifiStore wifiStore(wifiNvs);
 DurableAuthStore authStore(nvs);
 AuthService auth(crypto.hasher(), crypto.random());
 ApiService api(cfg, tasks, safety, events, auth, crypto.random());
+class BoardPort : public SystemPort {
+public:
+    bool clockValid() override { return wallClock.valid(); }
+    void localTime(char (&out)[20]) override { formatLocalTime(wallClock.utc(), out); }
+    Status setLocalTime(const char* s) override {
+        int64_t utc;
+        if (!parseLocalTime(s, utc)) return Status::InvalidPayload;
+        return budget.faulted() ? Status::StorageError : setClock(wallClock, budget, sched, utc);
+    }
+    uint32_t freeHeap() override { return ESP.getFreeHeap(); }
+} boardPort;
 ApiGateway gateway(api, auth, crypto.hasher(), fwLock);
 EspNetServer net;
 WifiStaging wifiStage;
@@ -276,8 +287,10 @@ void command(const char* cmd) {
     }
     if (!strcmp(cmd,"net")) {
         const NetState ns = net.state();
-        char nm[96]; snprintf(nm, sizeof nm, "NET provisioned=%d wifi=%d users=%u state=%s served=%u", provisioned(wifiOk, auth.userCount(), crypto.beginOk()) ? 1 : 0, wifiOk ? 1 : 0, static_cast<unsigned>(auth.userCount()),
-            ns == NetState::Off ? "off" : ns == NetState::Connecting ? "connecting" : ns == NetState::Listening ? "listening" : "failed", static_cast<unsigned>(net.served()));
+        const uint32_t ip = net.ip();
+        char nm[128]; snprintf(nm, sizeof nm, "NET provisioned=%d wifi=%d users=%u state=%s served=%u ip=%u.%u.%u.%u", provisioned(wifiOk, auth.userCount(), crypto.beginOk()) ? 1 : 0, wifiOk ? 1 : 0, static_cast<unsigned>(auth.userCount()),
+            ns == NetState::Off ? "off" : ns == NetState::Connecting ? "connecting" : ns == NetState::Listening ? "listening" : "failed", static_cast<unsigned>(net.served()),
+            static_cast<unsigned>(ip & 255), static_cast<unsigned>(ip >> 8 & 255), static_cast<unsigned>(ip >> 16 & 255), static_cast<unsigned>(ip >> 24));
         say(nm); return;
     }
     if (!strcmp(cmd,"crypto")) { if (chkPending || benchPending) say("BUSY"); else if (crypto.startCheck(chk)) { chkPending = true; say("CRYPTO started"); } else say("CRYPTO unavailable"); return; }
@@ -350,6 +363,7 @@ void setup() {
     const bool cryptoOk = crypto.begin();
     say(cryptoOk ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // failure leaves crypto, auth and the network unavailable; irrigation is unaffected
     crypto.setLock(&fwLock);
+    api.attach(sched, boardPort);
     if (cryptoOk) api.begin();
     auth.setStore(&authStore);
     static AuthState as;
@@ -374,4 +388,5 @@ void loop() {
     safety.enforceStop(millis()); // STOP pressed during serial/crypto handling is enforced before the final tick
     tasks.tick(millis());
     fwLock.unlock();
+    delay(1); // without a gap this loop retakes the lock before the network task on the other core can get it
 }

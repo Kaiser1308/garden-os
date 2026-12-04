@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+# Web UI on this computer with the firmware's own code and simulated valves. Needs c++ and libssl-dev.
+# Usage: sh simulation/web/run.sh [port]   then open the printed address. Ctrl+C stops it.
+set -eu
+cd "$(dirname "$0")/../.."
+mkdir -p simulation/out
+c++ -std=c++11 -O1 -pthread -Wall -Wextra -Werror -Iinclude $(ls src/*.cpp | grep -v 'src/main.cpp') simulation/web/server.cpp -lcrypto -o simulation/out/web-server
+exec simulation/out/web-server "${1:-8090}"

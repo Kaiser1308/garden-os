@@ -163,11 +163,17 @@ size_t httpFormatError(int status, char* out, size_t cap) {
     return httpFormat(status, body, n > 0 ? static_cast<size_t>(n) : 0, out, cap);
 }
 
-void HttpExchange::begin(uint32_t now) { parser_.reset(now); ready_ = false; outLen_ = 0; }
+void HttpExchange::begin(uint32_t now) { parser_.reset(now); ready_ = false; outLen_ = 0; tailLen_ = 0; }
 
 void HttpExchange::finish(uint32_t now) {
     if (parser_.state() == HttpState::Error) outLen_ = httpFormatError(parser_.errorStatus(), out_, sizeof out_);
-    else {
+    else if (page_ && !strcmp(parser_.method(), "GET") && !strcmp(parser_.path(), "/")) {
+        tailLen_ = pageLen_;
+        outLen_ = static_cast<size_t>(snprintf(out_, sizeof out_, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %u\r\nConnection: close\r\n"
+            "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
+            "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
+            static_cast<unsigned>(pageLen_)));
+    } else {
         ApiRequest req{parser_.method(), parser_.path(), parser_.query(), parser_.bodyLen() ? parser_.body() : nullptr, parser_.bodyLen(), parser_.token()};
         api_.handle(req, now, apiResp_);
         outLen_ = httpFormat(apiResp_.status, apiResp_.body, strlen(apiResp_.body), out_, sizeof out_);

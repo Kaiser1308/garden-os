@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vườn nhà</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark;
+  --bg: #eef2ec; --card: #fff; --ink: #14261f; --dim: #54665e; --line: #d3ddd5; --head: #183d32; --go: #183d32; --go-ink: #fff;
+  --water: #3b82f6; --fill: #dbe8fd; --warn: #fdf0d2; --warn-ink: #6b4200; --stop: #c81e1e; --bad: #b91c1c; }
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #0e1814; --card: #17251f; --ink: #e9f1ec; --dim: #a0b3a9; --line: #2c3f36; --head: #12302a; --go: #4ade80; --go-ink: #08210f;
+  --fill: #1b3560; --warn: #3b2c0c; --warn-ink: #ffdf9e; --bad: #fca5a5; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 system-ui, sans-serif; }
+body.in { padding-bottom: 96px; }
+h1, h2, h3, p { margin: 0; } h1, h2, h3 { text-wrap: balance; }
+h1 { font-size: 22px; } h2 { font-size: 20px; } h3 { font-size: 19px; }
+button, input, select { font: inherit; color: inherit; }
+button { min-height: 48px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.go { background: var(--go); color: var(--go-ink); border-color: var(--go); }
+button.halt { background: var(--stop); color: #fff; border-color: var(--stop); }
+button.del { color: var(--bad); }
+:focus-visible { outline: 3px solid var(--water); outline-offset: 2px; }
+header { background: var(--head); color: #fff; }
+.wrap { max-width: 960px; margin: 0 auto; padding-inline: 16px; }
+.top { display: flex; align-items: center; gap: 12px; padding-top: 14px; }
+.top h1 { flex: 1; } .top span { font-variant-numeric: tabular-nums; }
+.top button { background: none; border-color: #ffffff59; color: #fff; }
+nav { display: flex; overflow-x: auto; gap: 4px; padding-top: 6px; }
+nav button { background: none; border: 0; border-bottom: 4px solid transparent; border-radius: 0; color: #fff; padding: 8px 14px; white-space: nowrap; }
+nav button[aria-current=page] { border-color: #22c55e; }
+header :focus-visible { outline-color: #fff; outline-offset: -3px; }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 16px; padding: 12px 16px; border-radius: 12px; background: var(--warn); color: var(--warn-ink); }
+.note p { flex: 1 1 260px; }
+.note button { color: var(--ink); }
+main { padding-top: 16px; padding-bottom: 24px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 24px 0 12px; }
+.bar:first-child { margin-top: 0; } .bar h2 { flex: 1; }
+.zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.zone { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+.zone > * { position: relative; }
+.zone .level { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--fill); transition: width 2s linear; }
+.zone .state { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dim { color: var(--dim); font-size: 15px; }
+.step { display: flex; align-items: center; gap: 8px; }
+.step output { flex: 1; text-align: center; font-weight: 600; }
+.step button { width: 56px; font-size: 24px; line-height: 1; padding: 0; }
+.zone > button { min-height: 60px; font-size: 19px; }
+.rows { border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 16px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row > div { flex: 1 1 190px; min-width: 0; overflow-wrap: anywhere; }
+.row b.time { font-size: 28px; font-variant-numeric: tabular-nums; width: 84px; }
+.row.off b.time { color: var(--dim); font-weight: 400; }
+.empty { padding: 20px 16px; color: var(--dim); }
+.foot { position: fixed; inset: auto 0 0; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+.foot button { width: 100%; min-height: 60px; font-size: 20px; }
+.say { position: fixed; z-index: 2; left: 16px; right: 16px; bottom: 100px; max-width: 560px; margin: auto; padding: 14px 18px; border-radius: 12px; background: var(--ink); color: var(--bg); }
+dialog { width: min(480px, calc(100% - 24px)); max-height: calc(100dvh - 24px); border: 0; border-radius: 16px; padding: 20px; background: var(--card); color: var(--ink); }
+dialog::backdrop { background: #0009; }
+form { display: grid; gap: 14px; }
+label.f { display: grid; gap: 4px; font-weight: 600; }
+label.f small { font-weight: 400; color: var(--dim); font-size: 14px; }
+input:not([type=checkbox]), select { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--dim); border-radius: 10px; background: var(--bg); }
+input[type=checkbox] { width: 24px; height: 24px; accent-color: #15803d; }
+label.c { display: flex; align-items: center; gap: 10px; min-height: 48px; font-weight: 600; }
+fieldset { border: 0; margin: 0; padding: 0; } legend { font-weight: 600; padding: 0 0 4px; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.days label { position: relative; display: grid; place-items: center; min-height: 48px; border: 1px solid var(--dim); border-radius: 10px; font-weight: 600; cursor: pointer; }
+.days input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.days label:has(:checked) { background: var(--go); color: var(--go-ink); border-color: var(--go); }
+.days label:has(:focus-visible) { outline: 3px solid var(--water); outline-offset: 2px; }
+.err { color: var(--bad); font-weight: 600; }
+.acts { display: flex; gap: 10px; } .acts .go { flex: 1; }
+.login { max-width: 400px; margin: 12vh auto 0; padding: 0 20px; }
+.login h1 { font-size: 30px; margin-bottom: 20px; }
+@media (prefers-reduced-motion: reduce) { .zone .level { transition: none; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="dlg" aria-labelledby="dlgt"></dialog>
+<div id="say" class="say" role="alert" hidden></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in props) k in e ? e[k] = props[k] : e.setAttribute(k, props[k]);
+  e.append(...kids.flat().filter((k) => k != null && k !== false));
+  return e;
+}
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
+let token = store.get('token'), role = store.get('role');
+let st = null, offline = false, tab = 'water', timer = 0, polling = false, cards = {}, queue = [], secs = {};
+let zones = [], devices = [], autos = [], cfg = null, cfgRev = 0, schRev = 0;
+
+async function api(method, path, body) {
+  let r, j;
+  try {
+    r = await fetch('/api/v1' + path, { method, cache: 'no-store', signal: AbortSignal.timeout(6000),
+      headers: { ...(token && { Authorization: 'Bearer ' + token }), ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) });
+    j = await r.json();
+  } catch { throw { offline: true, message: 'Không liên lạc được với bộ điều khiển.' }; }
+  if (r.ok) return j.data;
+  if (r.status === 401 && path !== '/auth/login') { signOut(); throw { code: 'SIGNED_OUT', message: 'Phiên đã hết hạn, hãy đăng nhập lại.' }; }
+  throw j.error;
+}
+function say(text) { const s = $('say'); s.textContent = text; s.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => { s.hidden = true; }, 6000); }
+// A command is sent once and never repeated by itself: a start must not run twice.
+async function act(btn, method, path, body, ok) {
+  if (btn) btn.disabled = true;
+  try { await api(method, path, body); if (ok) say(ok); } catch (e) { say(e.offline ? e.message + ' Không chắc lệnh đã tới nơi.' : e.message); }
+  if (btn) btn.disabled = false;
+  await poll();
+}
+
+const dur = (s) => { const m = Math.floor(s / 60), r = s % 60; return [m && m + ' phút', (r || !m) && r + ' giây'].filter(Boolean).join(' '); };
+const DAY = ['', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+const days = (d) => d === '1234567' ? 'Hằng ngày' : [...d].map((c) => DAY[c]).join(', ');
+const zoneName = (id) => (zones.find((z) => z.id === id) || {}).name;
+const admin = () => role === 'admin';
+function nextRun(zoneId) {
+  if (!st.time) return '';
+  const now = new Date(st.time.replace(' ', 'T') + 'Z'), wd = (now.getUTCDay() + 6) % 7, min = now.getUTCHours() * 60 + now.getUTCMinutes();
+  let best = null;
+  for (const a of autos) if (a.enabled && a.zone_id === zoneId) for (const c of a.days) {
+    let d = (c - 1 - wd + 7) % 7; const t = a.time.split(':'), m = t[0] * 60 + +t[1];
+    if (d === 0 && m <= min) d = 7;
+    if (!best || d * 1440 + m < best.at) best = { at: d * 1440 + m, d, c, time: a.time };
+  }
+  return best ? 'Lịch tới: ' + best.time + ' ' + (best.d === 0 ? 'hôm nay' : best.d === 1 ? 'ngày mai' : DAY[best.c]) : 'Chưa có lịch tưới';
+}
+
+// ---- data
+async function load() {
+  const z = await api('GET', '/zones'), d = await api('GET', '/devices'), a = await api('GET', '/automations');
+  cfg = cfg || await api('GET', '/system/config');
+  zones = z.zones; devices = d.devices; autos = a.automations; cfgRev = z.config_revision; schRev = a.schedule_revision;
+}
+async function poll() {
+  clearTimeout(timer);
+  if (!token) return;
+  if (polling) { poll.again = true; return; }
+  polling = true;
+  try {
+    const s = await api('GET', '/system/status'), rebooted = st && st.boot_id !== s.boot_id;
+    queue = s.queued ? (await api('GET', '/irrigation/status')).queue : [];
+    const fresh = !cfg || rebooted || s.config_revision !== cfgRev || s.schedule_revision !== schRev;
+    if (fresh) await load();
+    st = s; offline = false;
+    if (rebooted) say('Bộ điều khiển vừa khởi động lại. Lần tưới đang dở không chạy tiếp.');
+    if (fresh) draw(); else update();
+  } catch (e) { if (token) { offline = true; if (st) update(); else { $('app').replaceChildren(h('p', { className: 'login' }, (e.message || 'Có lỗi') + ' Đang thử lại…')); } } }
+  polling = false;
+  if (poll.again) { poll.again = false; return poll(); }
+  if (token && !document.hidden) timer = setTimeout(poll, 2000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+
+// ---- sign in
+function signOut() { token = role = st = cfg = null; store.set('token'); store.set('role'); if ($('dlg').open) $('dlg').close(); signIn(); }
+function signIn() {
+  document.body.className = '';
+  const u = h('input', { autocomplete: 'username', autocapitalize: 'none', required: true }), p = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const err = h('p', { className: 'err', role: 'alert' }), go = h('button', { className: 'go' }, 'Đăng nhập');
+  $('app').replaceChildren(h('div', { className: 'login' }, h('h1', {}, 'Vườn nhà'), h('form', { onsubmit: async (ev) => {
+    ev.preventDefault(); go.disabled = true; err.textContent = '';
+    try { const d = await api('POST', '/auth/login', { username: u.value.trim(), password: p.value }); token = d.token; role = d.role; store.set('token', token); store.set('role', role); tab = 'water'; poll(); }
+    catch (e) { err.textContent = e.message; go.disabled = false; }
+  } }, h('label', { className: 'f' }, 'Tên đăng nhập', u), h('label', { className: 'f' }, 'Mật khẩu', p), err, go)));
+}
+
+// ---- page frame
+const TABS = { water: 'Tưới', plan: 'Lịch', log: 'Nhật ký', set: 'Cài đặt' };
+function draw() {
+  document.body.className = 'in';
+  const main = h('main', { className: 'wrap' });
+  $('app').replaceChildren(
+    h('header', {}, h('div', { className: 'wrap' },
+      h('div', { className: 'top' }, h('h1', {}, 'Vườn nhà'), h('span', { id: 'clock' }), h('button', { onclick: async () => { try { await api('POST', '/auth/logout'); } catch {} signOut(); } }, 'Thoát')),
+      h('nav', {}, Object.keys(TABS).filter((t) => t !== 'set' || admin()).map((t) => {
+        const b = h('button', { onclick: () => { tab = t; draw(); } }, TABS[t]); if (t === tab) b.setAttribute('aria-current', 'page'); return b; })))),
+    h('div', { className: 'wrap', id: 'notes' }), main,
+    h('div', { className: 'foot' }, h('div', { className: 'wrap' }, h('button', { className: 'halt', onclick: async () => {
+      try { await api('POST', '/system/stop'); say('Đã ra lệnh đóng hết van và khóa hệ thống.'); }
+      catch (e) { if (e.code !== 'SIGNED_OUT') say('CHƯA DỪNG ĐƯỢC. Hãy nhấn nút STOP ngoài vườn.'); else say('Phiên đã hết hạn nên chưa dừng được. Hãy nhấn nút STOP ngoài vườn.'); }
+      poll(); } }, 'Dừng tất cả và khóa'))));
+  notes.last = ''; cards = {};
+  ({ water: drawWater, plan: drawPlan, log: drawLog, set: drawSet })[tab](main);
+  update();
+}
+function notes() {
+  const n = [];
+  if (offline) n.push(['Mất kết nối. Thông tin bên dưới có thể đã cũ. Cần dừng ngay thì nhấn nút STOP ngoài vườn.']);
+  if (st.mode === 'fault') n.push(['Hệ thống báo lỗi an toàn nên không tưới. ' + (admin() ? 'Kiểm tra rồi gõ lệnh clearfault qua cáp USB.' : 'Hãy báo người quản lý.')]);
+  else if (st.stop_latched) n.push(['Nút STOP ngoài vườn đã được nhấn. ' + (admin() ? 'Nhả nút, gõ lệnh rearm qua cáp USB rồi mở khóa.' : 'Hãy báo người quản lý để mở lại.')]);
+  else if (st.mode === 'locked') n.push(['Đang khóa: không tưới được và lịch cũng không chạy.' + (admin() ? '' : ' Hãy nhờ người quản lý mở khóa.'), admin() && 'Mở khóa', () => ['POST', '/system/unlock']]);
+  if (!st.clock_valid) n.push(['Đồng hồ chưa có giờ đúng nên chưa tưới được.' + (admin() ? ' Đặt giờ trong mục Cài đặt.' : '')]);
+  if (st.paused) n.push(['Lịch tưới đang tạm dừng.', 'Chạy lại lịch', () => ['POST', '/system/resume']]);
+  const key = JSON.stringify(n);
+  if (key === notes.last) return;
+  notes.last = key;
+  $('notes').replaceChildren(...n.map(([text, label, cmd]) => h('div', { className: 'note' }, h('p', {}, text), label && h('button', { onclick: (e) => act(e.currentTarget, ...cmd()) }, label))));
+}
+// Changes text in place. Rebuilding the buttons on every poll would swallow a tap in progress.
+function update() {
+  if (!$('clock')) return;
+  $('clock').textContent = st.time ? st.time.slice(11, 16) : '--:--';
+  notes();
+  for (const id in cards) cards[id]();
+}
+
+// ---- water
+function drawWater(main) {
+  if (!zones.length) { main.append(h('p', { className: 'empty' }, 'Chưa có khu vực nào.' + (admin() ? ' Thêm trong mục Cài đặt.' : ''))); return; }
+  main.append(h('div', { className: 'zones' }, zones.map((z) => {
+    const pick = () => Math.min(secs[z.id] || z.default_duration_sec, z.max_duration_sec);
+    const level = h('div', { className: 'level' }), state = h('p', { className: 'state' }), next = h('p', { className: 'dim' }), out = h('output');
+    const move = (d) => { secs[z.id] = Math.max(5, Math.min(z.max_duration_sec, pick() + d)); one(); };
+    const minus = h('button', { ariaLabel: 'Bớt thời gian', onclick: () => move(-5) }, '−'), plus = h('button', { ariaLabel: 'Thêm thời gian', onclick: () => move(5) }, '+');
+    const step = h('div', { className: 'step' }, minus, out, plus);
+    const go = h('button', { className: 'go', onclick: async () => { go.disabled = true; await act(null, 'POST', '/irrigation/start', { zone_id: z.id, duration_sec: pick() }); } });
+    const halt = h('button', { className: 'halt', onclick: () => act(null, 'POST', '/irrigation/stop', { zone_id: z.id }, 'Đã ra lệnh đóng van.') }, 'Dừng');
+    let was = false;
+    const one = () => {
+      const t = st.active_task && st.active_task.zone_id === z.id ? st.active_task : null, q = queue.find((x) => x.zone_id === z.id), busy = !!(t || q);
+      state.textContent = offline ? 'Không rõ' : t ? 'Đã ra lệnh mở van, còn ' + dur(t.remaining_sec) : q ? 'Đang chờ tới lượt' : !z.enabled ? 'Đang tắt' : 'Không tưới';
+      level.style.width = t && !offline ? 100 * t.remaining_sec / t.duration_sec + '%' : 0;
+      next.textContent = nextRun(z.id);
+      out.textContent = dur(pick()); go.textContent = 'Tưới ' + dur(pick());
+      minus.disabled = pick() <= 5; plus.disabled = pick() >= z.max_duration_sec;
+      step.hidden = go.hidden = busy; halt.hidden = !busy;
+      // Stays off for one more poll: a tap meant for "Dừng" must not land on "Tưới".
+      go.disabled = was || offline || st.mode !== 'ready' || st.stop_latched || !st.clock_valid || !z.enabled;
+    };
+    cards[z.id] = () => { was = go.hidden; one(); was = false; };
+    one();
+    return h('section', { className: 'zone' }, level, h('div', {}, h('h2', {}, z.name), z.description && h('p', { className: 'dim' }, z.description)), state, step, go, halt, next);
+  })));
+}
+
+// ---- schedules
+function drawPlan(main) {
+  main.append(h('div', { className: 'bar' }, h('h2', {}, 'Lịch tưới'),
+    !st.paused && h('button', { onclick: (e) => act(e.currentTarget, 'POST', '/system/pause') }, 'Tạm dừng lịch'),
+    admin() && h('button', { className: 'go', disabled: !zones.length || autos.length >= cfg.max_automations, onclick: () => editAuto() }, 'Thêm lịch')));
+  const list = [...autos].sort((a, b) => a.time < b.time ? -1 : 1);
+  main.append(h('div', { className: 'rows' }, list.length ? list.map((a) => h('div', { className: 'row' + (a.enabled ? '' : ' off') },
+    h('b', { className: 'time' }, a.time),
+    h('div', {}, h('h3', {}, zoneName(a.zone_id)), h('p', { className: 'dim' }, days(a.days) + ', ' + dur(a.duration_sec) + (a.enabled ? '' : ' (đang tắt)'))),
+    h('button', { disabled: !a.enabled, onclick: (e) => act(e.currentTarget, 'POST', '/automations/' + a.id + '/run', null, 'Đã nhận lệnh tưới.') }, 'Tưới ngay'),
+    admin() && h('button', { onclick: () => editAuto(a) }, 'Sửa'))) : h('p', { className: 'empty' }, 'Chưa có lịch nào.')));
+}
+function editAuto(a) {
+  const rev = schRev;
+  form(a ? 'Sửa lịch tưới' : 'Thêm lịch tưới', [
+    { k: 'zone_id', label: 'Khu vực', type: 'select', options: zones.map((z) => [z.id, z.name]) },
+    { k: 'time', label: 'Giờ tưới', type: 'time' }, { k: 'days', label: 'Ngày trong tuần', type: 'days' },
+    { k: 'duration_sec', label: 'Tưới trong bao lâu (giây)', type: 'number', min: 1, max: cfg.max_session_sec, hint: 'Không vượt quá mức tối đa của khu vực.' },
+    { k: 'enabled', label: 'Bật lịch này', type: 'bool' }],
+  a || { zone_id: zones[0].id, time: '06:00', days: '1234567', duration_sec: zones[0].default_duration_sec, enabled: true },
+  (v) => a ? api('PUT', '/automations/' + a.id, { ...v, schedule_revision: rev }) : api('POST', '/automations', v),
+  a && ['Xóa lịch này?', () => api('DELETE', '/automations/' + a.id + '?schedule_revision=' + rev)]);
+}
+
+// ---- log
+const WHY = { duration_reached: 'đủ thời gian', manual_stop: 'có người bấm dừng', emergency_stop: 'dừng khẩn cấp', zone_disabled: 'khu vực bị tắt', config_changed: 'cài đặt thay đổi',
+  queue_timeout: 'chờ quá lâu', paused: 'lịch tạm dừng', validation_failed: 'cài đặt không hợp lệ', daily_limit_reached: 'hết mức tưới trong ngày', storage_fault: 'lỗi bộ nhớ', clock_invalid: 'đồng hồ sai giờ',
+  boot_check: 'kiểm tra lúc khởi động', loop_stall: 'bộ điều khiển bị treo', stop_asserted: 'nút STOP', manual: 'báo lỗi thủ công', storage: 'lỗi bộ nhớ', watchdog: 'bộ giám sát', none: 'không rõ' };
+const KIND = { fault_raised: 'Báo lỗi an toàn', unlocked: 'Đã mở khóa', fault_cleared: 'Đã xóa lỗi', rearmed: 'Đã nhả nút STOP' };
+const DONE = { completed: 'Tưới xong', cancelled: 'Dừng giữa chừng', expired: 'Bỏ qua', failed: 'Không tưới được' };
+async function drawLog(main) {
+  main.append(h('div', { className: 'bar' }, h('h2', {}, 'Nhật ký'), h('button', { onclick: () => draw() }, 'Tải lại')));
+  const box = h('div', { className: 'rows' }, h('p', { className: 'empty' }, 'Đang tải…')); main.append(box);
+  try {
+    const total = (await api('GET', '/logs?limit=1')).total, d = await api('GET', '/logs?offset=' + Math.max(0, total - 20));
+    const ago = (ms) => { const s = Math.max(0, Math.round((d.uptime_ms - ms) / 1000)); return s < 60 ? 'vừa xong' : s < 3600 ? Math.floor(s / 60) + ' phút trước' : s < 86400 ? Math.floor(s / 3600) + ' giờ trước' : Math.floor(s / 86400) + ' ngày trước'; };
+    box.replaceChildren(...(d.events.length ? d.events.reverse().map((e) => h('div', { className: 'row' }, h('div', {},
+      h('h3', {}, e.type === 'task_finished' ? DONE[e.status] + (zoneName(e.zone_id) ? ': ' + zoneName(e.zone_id) : '') : KIND[e.type]),
+      e.reason && h('p', { className: 'dim' }, 'Lý do: ' + WHY[e.reason])), h('span', { className: 'dim' }, ago(e.uptime_ms)))) : [h('p', { className: 'empty' }, 'Chưa có gì. Nhật ký bắt đầu lại mỗi lần khởi động.')]));
+  } catch (e) { box.replaceChildren(h('p', { className: 'empty' }, e.message)); }
+}
+
+// ---- settings (admin)
+function drawSet(main) {
+  const free = devices.filter((d) => !zones.some((z) => z.device_id === d.id)), ch = cfg.channels.filter((c) => !devices.some((d) => d.channel === c));
+  main.append(h('div', { className: 'bar' }, h('h2', {}, 'Khu vực'), h('button', { className: 'go', disabled: !free.length, onclick: () => editZone() }, 'Thêm khu vực')),
+    h('div', { className: 'rows' }, zones.length ? zones.map((z) => h('div', { className: 'row' }, h('div', {}, h('h3', {}, z.name),
+      h('p', { className: 'dim' }, 'Mỗi lần ' + dur(z.default_duration_sec) + ', tối đa ' + dur(z.max_duration_sec) + ', mỗi ngày ' + dur(z.daily_limit_sec) + (z.enabled ? '' : ' (đang tắt)'))),
+      h('button', { onclick: () => editZone(z) }, 'Sửa'))) : h('p', { className: 'empty' }, 'Chưa có khu vực nào.')),
+    !free.length && h('p', { className: 'dim', style: 'margin-top: 8px' }, 'Van nào cũng đã có khu vực. Muốn thêm khu vực thì cần một van trống.') || '',
+    h('div', { className: 'bar' }, h('h2', {}, 'Van'), h('button', { disabled: !ch.length, onclick: () => editDevice(null, ch) }, 'Thêm van')),
+    h('div', { className: 'rows' }, devices.length ? devices.map((d) => h('div', { className: 'row' }, h('div', {}, h('h3', {}, d.name),
+      h('p', { className: 'dim' }, 'Kênh ' + (d.channel + 1) + (d.enabled ? '' : ' (đang tắt)'))), h('button', { onclick: () => editDevice(d, [d.channel, ...ch]) }, 'Sửa'))) : h('p', { className: 'empty' }, 'Chưa có van nào.')));
+  const set = h('button', { onclick: (e) => act(e.currentTarget, 'POST', '/system/time', { time: new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 19).replace('T', ' ') }, 'Đã đặt giờ.') }, 'Lấy giờ từ máy này');
+  const now = h('h3'), tip = h('p', { className: 'dim' }, 'Chỉ đặt được giờ khi hệ thống đang khóa.'), info = h('p', { className: 'dim' });
+  cards.clock = () => { now.textContent = st.time || 'Chưa có giờ đúng'; set.disabled = offline || st.mode === 'ready'; };
+  main.append(h('div', { className: 'bar' }, h('h2', {}, 'Bộ điều khiển')), h('div', { className: 'rows' },
+    h('div', { className: 'row' }, h('div', {}, now, tip), set), h('div', { className: 'row' }, h('div', {}, info))));
+  api('GET', '/system/info').then((i) => { info.textContent = 'Phiên bản ' + i.firmware + (i.led_only ? ' (chỉ thử đèn LED, chưa dùng van thật)' : '') + ', đã chạy ' + dur(i.uptime_sec - i.uptime_sec % 60) + (i.free_heap ? ', bộ nhớ trống ' + Math.round(i.free_heap / 1024) + ' KB' : ''); }, () => {});
+}
+function editZone(z) {
+  const rev = cfgRev, dv = devices.filter((d) => (z && z.device_id === d.id) || !zones.some((x) => x.device_id === d.id)), n = z ? autos.filter((a) => a.zone_id === z.id).length : 0;
+  form(z ? 'Sửa khu vực' : 'Thêm khu vực', [
+    { k: 'name', label: 'Tên', type: 'text', max: 31 }, { k: 'description', label: 'Ghi chú', type: 'text', max: 63, optional: true },
+    { k: 'device_id', label: 'Van', type: 'select', options: dv.map((d) => [d.id, d.name]) },
+    { k: 'default_duration_sec', label: 'Mỗi lần tưới (giây)', type: 'number', min: 1, max: cfg.max_session_sec },
+    { k: 'max_duration_sec', label: 'Tối đa mỗi lần (giây)', type: 'number', min: 1, max: cfg.max_session_sec, hint: 'Phần mềm giới hạn ' + cfg.max_session_sec + ' giây. Lịch nào dài hơn mức này sẽ tự tắt.' },
+    { k: 'daily_limit_sec', label: 'Tối đa mỗi ngày (giây)', type: 'number', min: 1, max: cfg.max_daily_limit_sec },
+    { k: 'priority', label: 'Thứ tự ưu tiên', type: 'number', min: cfg.min_priority, max: cfg.max_priority, hint: 'Số nhỏ được tưới trước khi trùng giờ.' },
+    { k: 'enabled', label: 'Cho phép tưới khu vực này', type: 'bool' }],
+  z || { name: '', description: '', device_id: dv[0].id, default_duration_sec: 30, max_duration_sec: 60, daily_limit_sec: 600, priority: 3, enabled: true },
+  (v) => { const b = { ...v, icon: z ? z.icon : '' }; return z ? api('PUT', '/zones/' + z.id, { ...b, config_revision: rev }) : api('POST', '/zones', b); },
+  z && ['Xóa khu vực "' + z.name + '"?' + (n ? ' ' + n + ' lịch tưới của khu vực này cũng bị xóa.' : ''), () => api('DELETE', '/zones/' + z.id + '?config_revision=' + rev)]);
+}
+function editDevice(d, ch) {
+  const rev = cfgRev;
+  form(d ? 'Sửa van' : 'Thêm van', [{ k: 'name', label: 'Tên', type: 'text', max: 31 }, { k: 'channel', label: 'Kênh', type: 'select', num: true, options: ch.map((c) => [c, 'Kênh ' + (c + 1)]) }, { k: 'enabled', label: 'Cho phép dùng van này', type: 'bool' }],
+  d || { name: '', channel: ch[0], enabled: true },
+  (v) => d ? api('PUT', '/devices/' + d.id, { ...v, config_revision: rev }) : api('POST', '/devices', v),
+  d && ['Xóa van "' + d.name + '"?', () => api('DELETE', '/devices/' + d.id + '?config_revision=' + rev)]);
+}
+
+// ---- one form for everything. The revision is taken when it opens, so a change made elsewhere is never overwritten.
+function form(title, fields, val, save, del) {
+  const dlg = $('dlg'), read = {}, err = h('p', { className: 'err', role: 'alert' });
+  const rows = fields.map((f) => {
+    if (f.type === 'bool') { const i = h('input', { type: 'checkbox', checked: val[f.k] }); read[f.k] = () => i.checked; return h('label', { className: 'c' }, i, f.label); }
+    if (f.type === 'days') {
+      const b = DAY.slice(1).map((n, i) => h('input', { type: 'checkbox', checked: val.days.includes(i + 1) }));
+      read[f.k] = () => b.map((x, i) => x.checked ? i + 1 : '').join('');
+      return h('fieldset', {}, h('legend', {}, f.label), h('div', { className: 'days' }, b.map((x, i) => h('label', {}, x, DAY[i + 1]))));
+    }
+    let i;
+    if (f.type === 'select') { i = h('select', {}, f.options.map(([v, t]) => h('option', { value: v }, t))); i.value = val[f.k]; }
+    else { i = h('input', { type: f.type, required: !f.optional, value: val[f.k] }); if (f.type === 'number') { i.min = f.min; i.max = f.max; i.inputMode = 'numeric'; } }
+    read[f.k] = () => f.type === 'number' || f.num ? Number(i.value) : i.value.trim();
+    f.check = () => f.type === 'text' && new TextEncoder().encode(i.value.trim()).length > f.max ? f.label + ' dài quá, hãy viết ngắn lại.' : '';
+    return h('label', { className: 'f' }, f.label, i, f.hint && h('small', {}, f.hint));
+  });
+  const ok = h('button', { className: 'go' }, 'Lưu');
+  const run = async (fn) => {
+    err.textContent = ''; ok.disabled = true;
+    try { await fn(); dlg.close(); } catch (e) { err.textContent = e.code === 'REVISION_CONFLICT' ? 'Có người vừa thay đổi cài đặt. Hãy đóng lại rồi mở ra sửa tiếp.' : e.message; }
+    ok.disabled = false; poll();
+  };
+  dlg.replaceChildren(h('form', { onsubmit: (ev) => {
+    ev.preventDefault();
+    const bad = fields.map((f) => f.check && f.check()).find(Boolean) || ('days' in read && !read.days() ? 'Hãy chọn ít nhất một ngày.' : '');
+    if (bad) { err.textContent = bad; return; }
+    run(() => save(Object.fromEntries(fields.map((f) => [f.k, read[f.k]()]))));
+  } }, h('h2', { id: 'dlgt' }, title), rows, err, h('div', { className: 'acts' }, del && h('button', { type: 'button', className: 'del', onclick: () => { if (confirm(del[0])) run(del[1]); } }, 'Xóa'),
+    h('button', { type: 'button', onclick: () => dlg.close() }, 'Hủy'), ok)));
+  dlg.showModal();
+}
+
+if (token) poll(); else signIn();
+</script>
+</body>
+</html>

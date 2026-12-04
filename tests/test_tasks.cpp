@@ -211,6 +211,17 @@ int main() {
       assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 2, c) == Status::Ok && x.f.on[0]); // manual still allowed
       PASS("pause blocks/cancels scheduled work, manual still allowed"); }
     // ---- Scheduler ----
+    { Env x; char a[kIdLen], b[kIdLen]; uint32_t ta, tb, tm;
+      assert(x.sc.add(ScheduleInput{x.z1, 0x7F, 360, 10, true}, a) == Status::Ok && x.sc.add(ScheduleInput{x.z2, 0x7F, 360, 10, true}, b) == Status::Ok);
+      const uint32_t r0 = x.sc.revision();
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Scheduled, 0, ta, a) == Status::Ok && x.q.enqueue(x.z2, 20, TaskSource::Scheduled, 0, tb, b) == Status::Ok);
+      assert(x.sc.update(a, ScheduleInput{x.z1, 0, 360, 10, true}) == Status::InvalidPayload && x.f.on[0] && x.sc.revision() == r0); // refused: nothing stops
+      assert(x.sc.update("sched_099", ScheduleInput{x.z1, 1, 360, 10, true}) == Status::ScheduleNotFound);
+      assert(x.sc.update(b, ScheduleInput{x.z2, 0x7F, 361, 10, false}) == Status::Ok && x.f.on[0] && x.q.queuedCount() == 0 && x.q.find(tb)->reason == StopReason::ConfigChanged);
+      assert(!x.sc.find(b)->enabled && x.sc.find(b)->minuteOfDay == 361 && x.sc.revision() != r0);
+      assert(x.sc.remove(a) == Status::Ok && !x.f.on[0] && !x.q.running() && x.q.find(ta)->reason == StopReason::ConfigChanged);
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 1, tm) == Status::Ok && x.sc.remove(b) == Status::Ok && x.f.on[0]); // unrelated manual run continues
+      PASS("editing or deleting a schedule stops only the runs it started"); }
     { Env x; char sid[kIdLen];
       assert(x.sc.add(ScheduleInput{x.z1, 0x01, 360, 10, true}, sid) == Status::Ok && !strcmp(sid, "sched_001"));
       assert(x.sc.add(ScheduleInput{"zone_777", 1, 360, 10, true}, sid) == Status::ZoneNotFound);

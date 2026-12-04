@@ -37,6 +37,15 @@ static HttpState parse(const std::string& raw, uint32_t now = 0, size_t chunk = 
 static int status(const std::string& resp) { return atoi(resp.c_str() + 9); }
 
 int main() {
+    { Env x; static const char page[] = "<p>vườn</p>"; const std::string get = "GET / HTTP/1.1\r\n\r\n";
+      assert(status(x.run(get)) == 404 && x.ex.tailLen() == 0); // no page built in
+      x.ex.setPage(page, sizeof page - 1);
+      const std::string r = x.run(get);
+      assert(status(r) == 200 && r.find("text/html") != std::string::npos && r.find("Content-Length: " + std::to_string(sizeof page - 1) + "\r\n") != std::string::npos && r.find("Content-Security-Policy") != std::string::npos);
+      assert(r.compare(r.size() - 4, 4, "\r\n\r\n") == 0 && std::string(x.ex.tail(), x.ex.tailLen()) == page);
+      assert(status(x.run("GET /api/v1/zones HTTP/1.1\r\n\r\n")) == 401 && x.ex.tailLen() == 0);
+      assert(status(x.run("DELETE / HTTP/1.1\r\n\r\n")) == 404 && x.ex.tailLen() == 0);
+      PASS("the web page answers only GET /; the API still needs a login"); }
     { const std::string g = "GET /api/v1/logs?offset=1&limit=5 HTTP/1.1\r\nHost: garden.local\r\nAuthorization: Bearer 0123456789abcdef0123456789ABCDEF\r\nX-Other: a b \r\n\r\n";
       for (size_t chunk : {size_t(0), size_t(1), size_t(3), size_t(7)}) {
           assert(parse(g, 0, chunk) == HttpState::Done);

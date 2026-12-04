@@ -22,11 +22,12 @@ public:
     bool begin(WifiConfig& cfg, ApiHandler& api, EspRawEntropy& entropy);
     NetState state() const { return state_; }
     uint32_t served() const { return served_; }
+    uint32_t ip() const { return ip_; } // IPv4, first octet in the low byte; 0 until connected
 private:
     static void taskMain(void* self);
     void run();
     WifiConfig cfg_ = {}; ApiHandler* api_ = nullptr; EspRawEntropy* raw_ = nullptr;
-    volatile NetState state_ = NetState::Off; volatile uint32_t served_ = 0;
+    volatile NetState state_ = NetState::Off; volatile uint32_t served_ = 0, ip_ = 0;
 };
 }
 #endif

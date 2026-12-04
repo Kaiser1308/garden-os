@@ -37,7 +37,11 @@ public:
     Status restore(const ScheduleState& loaded);
     // weekdayMask bit0 = Monday .. bit6 = Sunday. durationSec 1..zone max (explicit).
     Status add(const ScheduleInput& in, char (&outId)[kIdLen]);
+    // Both stop and cancel the runs this schedule started, before saving. A failed save leaves the old schedule in force.
+    Status update(const char* id, const ScheduleInput& in);
     Status remove(const char* id);
+    // Changes whenever a schedule does. Computed from the content, so it also holds across a reboot.
+    uint32_t revision() const;
     const Schedule* find(const char* id) const;
     size_t count() const { return count_; }
     const Schedule* at(size_t i) const { return i < count_ ? &s_[i] : nullptr; }
@@ -57,6 +61,8 @@ private:
     uint32_t nextId_ = 0, skipped_ = 0;
     ScheduleStorage* storage_ = nullptr;
     bool markerValid_ = false; int64_t marker_ = 0;
+    Status check(const ScheduleInput& in) const;
+    static void fill(Schedule& s, const ScheduleInput& in);
     void snapshot(ScheduleState& out) const;
     bool persist();
     bool reconcile();

@@ -19,18 +19,19 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 ### Ma trận kiểm thử (báo riêng từng dòng, PASS / FAIL / BLOCKED)
 | Loại | Lệnh | Kết quả mới nhất (2026-12-02) | Ghi chú |
 |---|---|---|---|
-| Host unit | `sh tests/run.sh` | **PASS 204 case / 13 suite** (11 engine, 26 config, 32 tasks, 20 budget, 24 safety, 21 storage, 14 persist, 19 api, 6 http, 9 crypto, 6 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
-| Build ESP32 | `pio run` (env `esp32dev`, 160 MHz) | **PASS**; RAM 26.6%, Flash 76.1% (997308 / 1310720 B) | Flash còn ít chỗ |
+| Host unit | `sh tests/run.sh` | **PASS 210 case / 13 suite** (11 engine, 26 config, 33 tasks, 20 budget, 24 safety, 21 storage, 14 persist, 23 api, 7 http, 9 crypto, 6 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
+| Build ESP32 | `pio run` (env `esp32dev`, 160 MHz) | **PASS**; RAM 27.7%, Flash 81.2% (1064908 / 1310720 B) | Flash còn ít chỗ |
 | Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 15/15** (gồm STOP vật lý 12, 13 và RTC/giới hạn ngày 14, 15; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
 | Mô phỏng, profile chẩn đoán `esp32dev_240_diag` (240 MHz) | `pio run -e esp32dev_240_diag && SIM_ENV=esp32dev_240_diag sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` | **FAIL (blocker tái lập, Issue #3)**: panic "Cache disabled but cached memory region accessed" ngay sau boot | Binary mô phỏng ≠ binary nạp board; xem docs/SIMULATION.md |
 | Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs` | **PASS 32/32** (số test case của hai file; gồm test âm; đã thử đột biến) | Không cần Docker |
+| Trang web trong trình duyệt | `simulation/web/ui.test.mjs` (xem đầu file) | **PASS 7/7** (2026-12-04) | Lõi firmware chạy trên máy tính, van giả; chưa mở từ board thật |
 | Bàn thử LED / phần cứng thật | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
 | Thủy lực | thủ công | **CHƯA THỰC HIỆN** | Issue #14 |
 
 Mô phỏng không bao giờ thay thế kiểm thử phần cứng. Không báo PASS cho thứ chưa chạy; thiếu Docker/Node/Velxio thì báo BLOCKED.
 
 ### Khuyết điểm đã biết (không được che)
-STOP vật lý GPIO34 đã gắn trong firmware (chỉ bàn thử LED, fail-closed, chưa đo phần cứng). DS3231 và giới hạn tưới mỗi ngày đã gắn trong firmware (Issue #2, chưa chạy trên board thật): chưa đặt giờ thì từ chối tưới, thử LED không có RTC thì gõ `bench on`. Chưa gắn: lịch/hàng đợi chưa dùng bởi API HTTP (Issue #7); log sự kiện chỉ nằm RAM (Issue #8); chưa có dashboard (Issue #9, #10).
+STOP vật lý GPIO34 đã gắn trong firmware (chỉ bàn thử LED, fail-closed, chưa đo phần cứng). DS3231 và giới hạn tưới mỗi ngày đã gắn trong firmware (Issue #2, chưa chạy trên board thật): chưa đặt giờ thì từ chối tưới, thử LED không có RTC thì gõ `bench on`. Log sự kiện chỉ nằm RAM (Issue #8). Trang web và API lịch tưới đã có trong firmware (Issue #7, #9, #10) nhưng chưa từng mở từ board thật; xoá lỗi phải dùng cáp USB; sau khi nhấn STOP vật lý thì nhả nút rồi tắt/bật nguồn, hoặc gõ `rearm` qua USB.
 
 ## Tài liệu
 | File | Nội dung |
@@ -56,5 +57,6 @@ Firmware ESP32 build được bằng PlatformIO (`pio run`); chưa thử board t
 ## Verification commands
 - Host: `sh tests/run.sh`
 - Firmware build: `pio run`
+- Web UI on this computer (simulated valves): `sh simulation/web/run.sh`, then open http://127.0.0.1:8090 (admin / vuon-demo)
 - Virtual lab (Velxio via Docker, no token): `sh simulation/run.sh` — see docs/SIMULATION.md, wiring in docs/wiring/
 - Issues: https://github.com/Kaiser1308/garden-os/issues (kiểm tra bằng `gh issue list`)
