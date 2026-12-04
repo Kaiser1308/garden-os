@@ -20,7 +20,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #10 Admin dashboard | P2 | Một phần (2026-12-04): sửa khu vực, van, lịch tưới, đặt giờ trên web. Chưa có: trang chẩn đoán, quản lý tài khoản/Wi-Fi | #9 |
 | #11 Velxio MCP | P2 | Đã đánh giá (2026-12-02, nhánh feat/11-velxio-mcp, xếp chồng trên #4): MCP chỉ qua stdio trong container; import nhận sai board, không có công cụ chạy/serial/pin, compile ESP32 qua MCP không có (core thiếu); dựng được `garden.vlx` hiển thị ESP32+2 relay+2 LED; `node simulation/mcp/run.mjs` + 8 test offline. Chưa thử Codex/Cursor, chưa thêm nút/RTC, chưa kiểm điện. Xem docs/SIMULATION.md | #4 |
 | #12 Simulator lõi dùng chung | P2 | Chưa làm | ngữ nghĩa #1/#2 (harness host có thể song song) |
-| #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Chưa làm (chỉ có sơ đồ LED + relay ảo) | số đo/ảnh từ chủ sở hữu |
+| #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Một phần: bản nháp mạch 12V hai van có bảng từng dây (2026-12-04, `docs/VALVE_WIRING.md`), chưa lắp, chưa chọn van/nguồn | số đo/ảnh từ chủ sở hữu |
 | #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
 | #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Không mô phỏng được (không tạo được hàng đợi qua serial); chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
