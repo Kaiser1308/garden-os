@@ -1,0 +1,76 @@
+name: '16 STOP release and clearfault still require rearm, unlock and a new start'
+version: 1
+author: 'Garden OS'
+steps:
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
+  - set-pin:
+      part-id: esp
+      name: '34'
+      value: 0
+  - delay: 500ms
+  - set-pin:
+      part-id: esp
+      name: '34'
+      value: 1
+  - delay: 500ms
+  - write-serial: "unlock\n"
+  - wait-serial: 'STOP_ACTIVE'
+  - write-serial: "clearfault\n"
+  - wait-serial: 'OK fault cleared'
+  - write-serial: "unlock\n"
+  - wait-serial: 'STOP_ACTIVE'
+  - write-serial: "a 5\n"
+  - wait-serial: 'STOP_ACTIVE'
+  - delay: 500ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "fault\n"
+  - wait-serial: 'OK fault raised'
+  - write-serial: "clearfault\n"
+  - wait-serial: 'OK fault cleared'
+  - write-serial: "unlock\n"
+  - wait-serial: 'STOP_ACTIVE'
+  - write-serial: "reboot\n"
+  - wait-serial: 'REBOOTING'
+  - wait-serial: 'GARDEN_OS_BOOT'
+  - write-serial: "bench on\n"
+  - wait-serial: 'BENCH on'
+  - write-serial: "unlock\n"
+  - wait-serial: 'STOP_ACTIVE'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
+  - write-serial: "a 5\n"
+  - wait-serial: 'LOCKED'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0
+  - write-serial: "a 5\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 1
+  - write-serial: "stop\n"
+  - wait-serial: 'OK stopped'
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0

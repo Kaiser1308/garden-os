@@ -8,6 +8,8 @@ steps:
       value: 0
   - wait-serial: 'GARDEN_OS_BOOT'
   - delay: 300ms
+  - write-serial: "rearm\n"
+  - wait-serial: 'STOP_ACTIVE'
   - write-serial: "unlock\n"
   - wait-serial: 'STOP_ACTIVE'
   - expect-pin:

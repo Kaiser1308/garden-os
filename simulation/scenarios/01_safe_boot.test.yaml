@@ -11,6 +11,8 @@ steps:
       part-id: esp
       name: '26'
       value: 0
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "a 5\n"
   - wait-serial: 'LOCKED'
   - delay: 500ms

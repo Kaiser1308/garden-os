@@ -225,7 +225,7 @@ void command(const char* cmd) {
     if (!strcmp(cmd,"lock")) { tasks.emergencyStop(millis()); say("OK locked"); return; }
     if (!strcmp(cmd,"unlock")) {
         const Status s = safety.unlock(millis());
-        say(s == Status::Ok ? "OK unlocked (bench)" : s == Status::SafetyFault ? "SAFETY_FAULT" : "STOP_ACTIVE");
+        say(s == Status::Ok ? "OK unlocked (bench)" : s == Status::SafetyFault ? "SAFETY_FAULT" : s == Status::OutputActive ? "OUTPUT_ACTIVE" : "STOP_ACTIVE");
         return;
     }
     if (!strcmp(cmd,"rearm")) {

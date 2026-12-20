@@ -12,6 +12,8 @@ steps:
   - write-serial: "time\n"
   - wait-serial: 'TIME 2026-12-03 10:0'
   - wait-serial: 'valid=1 state=ok'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 60\n"
@@ -101,6 +103,8 @@ steps:
   - write-serial: "time\n"
   - wait-serial: 'TIME 2026-12-03 10:'
   - wait-serial: 'valid=1 state=ok'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 5\n"

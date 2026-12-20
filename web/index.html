@@ -198,7 +198,7 @@ function notes() {
   const n = [];
   if (offline) n.push(['Mất kết nối. Thông tin bên dưới có thể đã cũ. Cần dừng ngay thì nhấn nút STOP ngoài vườn.']);
   if (st.mode === 'fault') n.push(['Hệ thống báo lỗi an toàn nên không tưới. ' + (admin() ? 'Kiểm tra rồi gõ lệnh clearfault qua cáp USB.' : 'Hãy báo người quản lý.')]);
-  else if (st.stop_latched) n.push(['Nút STOP ngoài vườn đã được nhấn. ' + (admin() ? 'Nhả nút, gõ lệnh rearm qua cáp USB rồi mở khóa.' : 'Hãy báo người quản lý để mở lại.')]);
+  else if (st.stop_latched) n.push(['Cần đặt lại chốt an toàn sau khởi động hoặc STOP. ' + (admin() ? 'Nhả nút, gõ lệnh rearm qua cáp USB rồi mở khóa.' : 'Hãy báo người quản lý để mở lại.')]);
   else if (st.mode === 'locked') n.push(['Đang khóa: không tưới được và lịch cũng không chạy.' + (admin() ? '' : ' Hãy nhờ người quản lý mở khóa.'), admin() && 'Mở khóa', () => ['POST', '/system/unlock']]);
   if (!st.clock_valid) n.push(['Đồng hồ chưa có giờ đúng nên chưa tưới được.' + (admin() ? ' Đặt giờ trong mục Cài đặt.' : '')]);
   if (st.paused) n.push(['Lịch tưới đang tạm dừng.', 'Chạy lại lịch', () => ['POST', '/system/resume']]);
@@ -272,7 +272,7 @@ function editAuto(a) {
 const WHY = { duration_reached: 'đủ thời gian', manual_stop: 'có người bấm dừng', emergency_stop: 'dừng khẩn cấp', zone_disabled: 'khu vực bị tắt', config_changed: 'cài đặt thay đổi',
   queue_timeout: 'chờ quá lâu', paused: 'lịch tạm dừng', validation_failed: 'cài đặt không hợp lệ', daily_limit_reached: 'hết mức tưới trong ngày', storage_fault: 'lỗi bộ nhớ', clock_invalid: 'đồng hồ sai giờ',
   boot_check: 'kiểm tra lúc khởi động', loop_stall: 'bộ điều khiển bị treo', stop_asserted: 'nút STOP', manual: 'báo lỗi thủ công', storage: 'lỗi bộ nhớ', watchdog: 'bộ giám sát', none: 'không rõ' };
-const KIND = { fault_raised: 'Báo lỗi an toàn', unlocked: 'Đã mở khóa', fault_cleared: 'Đã xóa lỗi', rearmed: 'Đã nhả nút STOP' };
+const KIND = { fault_raised: 'Báo lỗi an toàn', unlocked: 'Đã mở khóa', fault_cleared: 'Đã xóa lỗi', rearmed: 'Đã đặt lại chốt an toàn' };
 const DONE = { completed: 'Tưới xong', cancelled: 'Dừng giữa chừng', expired: 'Bỏ qua', failed: 'Không tưới được' };
 async function drawLog(main) {
   main.append(h('div', { className: 'bar' }, h('h2', {}, 'Nhật ký'), h('button', { onclick: () => draw() }, 'Tải lại')));

@@ -6,6 +6,8 @@ steps:
   - wait-serial: 'CONFIG zones=2'
   - write-serial: "bench on\n"
   - wait-serial: 'BENCH on'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 30\n"
@@ -29,6 +31,8 @@ steps:
   - wait-serial: 'CONFIG zones=2'
   - write-serial: "bench on\n"
   - wait-serial: 'BENCH on'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'SAFETY_FAULT'
   - delay: 200ms

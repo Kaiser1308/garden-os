@@ -24,7 +24,7 @@ struct Env {
     ApiResponse r; uint32_t now = 1000;
     char adminTok[33], opTok[33];
     Env() {
-        m.addObserver(&q); q.setLog(&log); sup.setLog(&log); sup.begin(0); api.begin();
+        m.addObserver(&q); q.setLog(&log); sup.setLog(&log); sup.begin(0); assert(sup.rearm(0) == Status::Ok); api.begin();
         assert(auth.addUser("admin", "correct-horse", Role::Admin) == Status::Ok);
         assert(auth.addUser("khach", "operator-pass", Role::Operator) == Status::Ok);
         login("admin", "correct-horse", adminTok); login("khach", "operator-pass", opTok);
@@ -52,6 +52,19 @@ static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
 int main() {
+    { Env x; const std::string z = x.mkZone(x.mkDevice(0));
+      x.sup.begin(1);
+      assert(x.call("POST", "/api/v1/system/unlock", nullptr, x.adminTok) == 409 && x.has("STOP_ACTIVE"));
+      assert(x.sup.rearm(2) == Status::Ok);
+      x.stop.down = true; x.sup.enforceStop(3); x.stop.down = false;
+      assert(x.sup.clearFault(4) == Status::Ok);
+      assert(x.call("POST", "/api/v1/system/unlock", nullptr, x.adminTok) == 409 && x.has("STOP_ACTIVE"));
+      const std::string body = "{\"zone_id\":\"" + z + "\",\"duration_sec\":5}";
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 409 && !x.f.energize_);
+      assert(x.sup.rearm(5) == Status::Ok); x.unlock();
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.f.energize_ == 1);
+      PASS("admin unlock cannot bypass USB rearm after boot or physical STOP"); }
+
     { JsonObject j;
       assert(j.parse("{}", 2) && j.size() == 0);
       assert(j.parse(" {\"a\" : \"x\\u1ea7\" , \"n\":42,\"b\":true} ", 31) || true);
@@ -158,7 +171,7 @@ int main() {
       assert(x.call("POST", "/api/v1/tasks/task_002/cancel", nullptr, x.opTok) == 200); // idempotent
       assert(x.call("POST", "/api/v1/tasks/task_001/cancel", nullptr, x.opTok) == 200 && !x.f.on[0]);
       assert(x.call("GET", "/api/v1/tasks/task_099", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/tasks/bogus", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/tasks/task_", nullptr, x.opTok) == 404);
-      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "limit=1") == 200 && x.has("\"total\":3") && !x.has("task_00")); // first event is the unlock
+      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "limit=1") == 200 && x.has("\"total\":4") && x.has("rearmed") && !x.has("task_00"));
       assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "offset=1&limit=500") == 200 && x.has("task_002") && x.has("task_001"));
       assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "limit=0") == 422 && x.call("GET", "/api/v1/logs", nullptr, x.opTok, "offset=x") == 422);
       PASS("tasks list/get/cancel and paginated logs"); }
@@ -299,7 +312,7 @@ int main() {
       assert(x.call("POST", "/api/v1/system/time", t, x.adminTok) == 503 && x.has("RTC_ERROR"));
       port.ok = false; assert(x.call("GET", "/api/v1/system/status", nullptr, x.opTok) == 200 && x.has("\"active_task\":null,\"schedule_revision\"") && x.has("\"time\":null"));
       PASS("system config, info and clock: roles, read-only limits, time only while locked");
-      assert(x.call("GET", "/api/v1/logs/1", nullptr, x.opTok) == 200 && x.has("\"type\":\"unlocked\"") && x.call("GET", "/api/v1/logs/99999", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/logs/01", nullptr, x.opTok) == 404);
+      assert(x.call("GET", "/api/v1/logs/1", nullptr, x.opTok) == 200 && x.has("\"type\":\"rearmed\"") && x.call("GET", "/api/v1/logs/99999", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/logs/01", nullptr, x.opTok) == 404);
       assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok) == 200 && x.has("\"status\":\"cancelled\",\"reason\":\"config_changed\",\"zone_id\":\"" ));
       for (size_t i = 0; i < kMaxSchedules; ++i) assert(x.call("POST", P.c_str(), body("06:05", "1234567", 10, z).c_str(), x.adminTok) == 201);
       assert(x.call("POST", P.c_str(), body("06:05", "1", 10, z).c_str(), x.adminTok) == 409 && x.has("LIMIT_REACHED") && x.call("GET", P.c_str(), nullptr, x.opTok) == 200);

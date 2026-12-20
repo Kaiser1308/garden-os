@@ -25,6 +25,8 @@ steps:
   - wait-serial: 'INVALID'
   - write-serial: "bench on\n"
   - wait-serial: 'BENCH on'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "wifi_ssid Other\n"
@@ -43,6 +45,8 @@ steps:
       value: 0
   - write-serial: "bench on\n"
   - wait-serial: 'BENCH on'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 5\n"

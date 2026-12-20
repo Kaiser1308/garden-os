@@ -5,6 +5,8 @@ steps:
   - wait-serial: 'GARDEN_OS_BOOT'
   - write-serial: "bench on\n"
   - wait-serial: 'BENCH on'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 61\n"

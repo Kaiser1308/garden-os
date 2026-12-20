@@ -102,7 +102,7 @@ public:
 private:
     DurableObject<BudgetRecord> obj_;
 };
-// Stricter than the others: the older copy may say "not locked", so any damaged copy means locked until clearFault() saves again.
+// Stricter than the others: the older copy may say "not locked", so any damaged copy blocks recovery until a clean boot reads a valid store.
 class DurableLockStore : public LockStore {
 public:
     explicit DurableLockStore(BlobStore& s) : obj_(s, "lock", 0x474C4F43u) {}

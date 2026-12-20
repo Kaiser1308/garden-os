@@ -31,7 +31,7 @@ struct Env {
     Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st}; TaskManager q{m, e}; LStore ls; Stop stop; Wdt wdt;
     SafetySupervisor sup{e, q, ls, stop, wdt}; EventLog log; Hash hh; Rng rng; AuthService auth{hh, rng, 2000}; ApiService api{m, q, sup, log, auth, rng};
     TLock lk; ApiGateway gw{api, auth, hh, lk}; HttpExchange ex{gw}; MemBlob blob; DurableAuthStore as{blob};
-    Env() { hh.l = &lk; m.addObserver(&q); sup.begin(0); api.begin(); auth.setStore(&as); }
+    Env() { hh.l = &lk; m.addObserver(&q); sup.begin(0); assert(sup.rearm(0) == Status::Ok); api.begin(); auth.setStore(&as); }
     int call(const std::string& method, const std::string& path, const std::string& body, const char* tok, ApiResponse& r, uint32_t now = 1000) {
         ApiRequest rq{method.c_str(), path.c_str(), nullptr, body.empty() ? nullptr : body.c_str(), body.size(), tok}; gw.handle(rq, now, r); return r.status; }
 };

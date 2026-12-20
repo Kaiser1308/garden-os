@@ -63,6 +63,7 @@ int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
     engine.begin(); cfg.addObserver(&tasks); cfg.addObserver(&sched); tasks.setLog(&events); safety.setLog(&events);
     budget.begin(); tasks.setBudget(&budget, &wall); safety.begin(nowMs()); api.attach(sched, port); api.begin();
+    must(safety.rearm(nowMs()) == Status::Ok, "simulated USB rearm");
     char d[2][kIdLen], z[kIdLen];
     must(cfg.createDevice(DeviceInput{"Van 1", 0, true}, d[0]) == Status::Ok && cfg.createDevice(DeviceInput{"Van 2", 1, true}, d[1]) == Status::Ok, "devices");
     must(cfg.createZone(ZoneInput{"Sầu riêng", "Cây quanh nhà", "", d[0], true, 30, 60, 600, 1}, z) == Status::Ok, "zone 1");
