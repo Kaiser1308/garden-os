@@ -96,10 +96,11 @@ function h(tag, props, ...kids) {
 }
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
 let token = store.get('token'), role = store.get('role');
-let st = null, offline = false, tab = 'water', timer = 0, polling = false, cards = {}, queue = [], secs = {};
+let st = null, offline = false, tab = 'water', timer = 0, generation = 0, cards = {}, queue = [], secs = {};
 let zones = [], devices = [], autos = [], cfg = null, cfgRev = 0, schRev = 0;
 
 async function api(method, path, body) {
+  const session = token;
   let r, j;
   try {
     r = await fetch('/api/v1' + path, { method, cache: 'no-store', signal: AbortSignal.timeout(6000),
@@ -107,7 +108,7 @@ async function api(method, path, body) {
     j = await r.json();
   } catch { throw { offline: true, message: 'Không liên lạc được với bộ điều khiển.' }; }
   if (r.ok) return j.data;
-  if (r.status === 401 && path !== '/auth/login') { signOut(); throw { code: 'SIGNED_OUT', message: 'Phiên đã hết hạn, hãy đăng nhập lại.' }; }
+  if (session === token && r.status === 401 && path !== '/auth/login') { signOut(); throw { code: 'SIGNED_OUT', message: 'Phiên đã hết hạn, hãy đăng nhập lại.' }; }
   throw j.error;
 }
 function say(text) { const s = $('say'); s.textContent = text; s.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => { s.hidden = true; }, 6000); }
@@ -137,33 +138,35 @@ function nextRun(zoneId) {
 }
 
 // ---- data
-async function load() {
+async function load(id) {
   const z = await api('GET', '/zones'), d = await api('GET', '/devices'), a = await api('GET', '/automations');
-  cfg = cfg || await api('GET', '/system/config');
+  const config = cfg || await api('GET', '/system/config');
+  if (id !== generation) return;
+  cfg = config;
   zones = z.zones; devices = d.devices; autos = a.automations; cfgRev = z.config_revision; schRev = a.schedule_revision;
 }
 async function poll() {
   clearTimeout(timer);
   if (!token) return;
-  if (polling) { poll.again = true; return; }
-  polling = true;
+  const id = ++generation;
   try {
     const s = await api('GET', '/system/status'), rebooted = st && st.boot_id !== s.boot_id;
-    queue = s.queued ? (await api('GET', '/irrigation/status')).queue : [];
+    if (id !== generation) return;
+    const pending = s.queued ? (await api('GET', '/irrigation/status')).queue : [];
     const fresh = !cfg || rebooted || s.config_revision !== cfgRev || s.schedule_revision !== schRev;
-    if (fresh) await load();
+    if (fresh && id === generation) await load(id);
+    if (id !== generation) return;
+    queue = pending;
     st = s; offline = false;
     if (rebooted) say('Bộ điều khiển vừa khởi động lại. Lần tưới đang dở không chạy tiếp.');
-    if (fresh) draw(); else update();
-  } catch (e) { if (token) { offline = true; if (st) update(); else { $('app').replaceChildren(h('p', { className: 'login' }, (e.message || 'Có lỗi') + ' Đang thử lại…')); } } }
-  polling = false;
-  if (poll.again) { poll.again = false; return poll(); }
+    if (fresh) { draw(); if ($('dlg').open) $('dlg').validateZone(); } else update();
+  } catch (e) { if (id !== generation) return; if (token) { offline = true; if (st) update(); else { $('app').replaceChildren(h('p', { className: 'login' }, (e.message || 'Có lỗi') + ' Đang thử lại…')); } } }
   if (token && !document.hidden) timer = setTimeout(poll, 2000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
 // ---- sign in
-function signOut() { token = role = st = cfg = null; store.set('token'); store.set('role'); if ($('dlg').open) $('dlg').close(); signIn(); }
+function signOut() { ++generation; token = role = st = cfg = null; store.set('token'); store.set('role'); if ($('dlg').open) $('dlg').close(); signIn(); }
 function signIn() {
   document.body.className = '';
   const u = h('input', { autocomplete: 'username', autocapitalize: 'none', required: true }), p = h('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -344,13 +347,19 @@ function form(title, fields, val, save, del) {
     return h('label', { className: 'f' }, f.label, i, f.hint && h('small', {}, f.hint));
   });
   const ok = h('button', { className: 'go' }, 'Lưu');
+  dlg.validateZone = () => {
+    if (!read.zone_id || (zoneName(val.zone_id) && zoneName(read.zone_id()))) return;
+    err.textContent = 'Khu vực đã bị xóa. Hãy đóng biểu mẫu và kiểm tra lại lịch.';
+    for (const b of dlg.querySelectorAll('.go, .del')) b.disabled = true;
+  };
   const run = async (fn) => {
     err.textContent = ''; ok.disabled = true;
     try { await fn(); dlg.close(); } catch (e) { err.textContent = e.code === 'REVISION_CONFLICT' ? 'Có người vừa thay đổi cài đặt. Hãy đóng lại rồi mở ra sửa tiếp.' : e.message; }
-    ok.disabled = false; poll();
+    ok.disabled = false; dlg.validateZone(); poll();
   };
   dlg.replaceChildren(h('form', { onsubmit: (ev) => {
     ev.preventDefault();
+    if (ok.disabled) return;
     const bad = fields.map((f) => f.check && f.check()).find(Boolean) || ('days' in read && !read.days() ? 'Hãy chọn ít nhất một ngày.' : '');
     if (bad) { err.textContent = bad; return; }
     run(() => save(Object.fromEntries(fields.map((f) => [f.k, read[f.k]()]))));

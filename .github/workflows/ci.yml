@@ -20,6 +20,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ libssl-dev
+      - name: Native STOP transition trace
+        run: sh simulation/web/run.sh --stop-trace
       - name: Host unit tests (ASan+UBSan)
         run: sh tests/run.sh
       - uses: actions/setup-node@v4
