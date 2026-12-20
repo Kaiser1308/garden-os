@@ -240,6 +240,14 @@ PASS setting the time is verified and counts only after accept()
 
 Scope: host logic only. This does NOT cover GPIO, serial, ESP32 toolchain, simulation, LED bench or hydraulics.
 Other results (separate lines, see docs/ROADMAP.md):
+#1 STOP recovery on b17907f with the source changes in 1e598ea
+- ESP32 build PASS, pio run, esp32dev and esp32dev_240_diag.
+- Velxio PASS 16/16, esp32dev, VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh.
+  Flash image SHA-256 43d92ac54c45b28e759a54245445e5a52f150ebac5dad89d0368e78ed81374c8, factory bin 2accd7ca3747eedc31f64b38a49a0c3eefbeceafe2bc2b2603317c9d50b50eb0.
+- Runner PASS 35/35. Chromium PASS 7/7 with simulated USB rearm.
+- LED bench BLOCKED. No upload or latency measurement.
+- Hydraulic BLOCKED. No valves.
+
 Storage performance verification on working tree based on aab1dc1:
 - ESP32 build PASS, both esp32dev and esp32dev_240_diag via pio run.
 - Velxio simulation PASS 15/15 on esp32dev. VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh. Image SHA-256 2d75ce17d7b12688405eb46dfd493c922d8fe2ec7b687766ab5a59dc3c48131c (4 MB), factory bin b46cd7d7816f06c3b8a2efa2e44a6c998297806d097cb0a296ed7ea6f1b3447f.

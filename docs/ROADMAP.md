@@ -351,3 +351,5 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 Sau mỗi boot và STOP vật lý, nhả STOP, gửi `rearm` qua USB rồi mới `unlock` qua USB hoặc API quản trị. Cả hai chân phải tắt. Không ghi flash để nhớ STOP. Do đó mọi lần khởi động đều chốt lại, kể cả khi GPIO34 đang HIGH. `clearfault` chỉ xóa lỗi có thể phục hồi. Lỗi khởi tạo hoặc bản ghi khóa hỏng yêu cầu sửa nguyên nhân rồi boot lại thành công. Khóa bền hợp lệ vẫn cần xóa chủ động.
 
 Ca 16 thử nhả STOP, xóa lỗi, mở khóa và chạy khi chưa rearm, thêm lỗi đồng thời và reset, sau đó thử khôi phục. Host kiểm thêm BootCheck với dữ liệu vùng còn dùng được, lỗi lồng nhau và API quản trị. Chưa tiêm lỗi flash thật. Đường STOP vẫn dùng khóa chung với HTTP và flash, chưa xác nhận 100 ms. Giữ LED-only và để #1 mở.
+
+Host PASS 222/222. Build ESP32 PASS cả hai cấu hình. Runner PASS 35/35. Chromium PASS 7/7. Velxio 160 MHz PASS 16/16. Bàn LED và thủy lực BLOCKED. Lệnh và mã kiểm tra ảnh flash trong TEST_RESULTS.txt.
