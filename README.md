@@ -27,6 +27,8 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 | Trang web trong trình duyệt | `simulation/web/ui.test.mjs` (xem đầu file) | **PASS 7/7** (2026-12-04; `web/index.html` không đổi; `simulation/web/server.cpp` biên dịch sạch `-Werror`) | Lõi firmware chạy trên máy tính, van giả; chưa mở từ board thật |
 | Smoke test serial trên board ESP32 trần (LED-only) | `pio run -e esp32dev -t upload --upload-port /dev/ttyUSB0` + Serial 115200 (chủ sở hữu duyệt) | **PASS** (commit 6146c46, ESP32-D0WD-V3 rev v3.1, 160 MHz): boot `LOCKED outputs=OFF`, `WDT init=259 reconf=0 add=0 subscribed=1 armed=1`, GPIO34 fail-closed `stop=1 latched=1`, `STACK_FREE_MIN 12688`, `CRYPTO selftest=PASS rng=OK health=OK`, `cryptobench 10000` = `1616 ms`, NVS bền qua `reboot` | Chưa đấu LED/nút/RTC/Wi-Fi/HTTP |
 | Bàn thử LED có dây / đo trễ STOP | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
+| Chromium sau cập nhật UI (8aa7a1b) | `node simulation/web/ui.test.mjs` sau khi biên dịch harness, cần Playwright và Chromium | **PASS 9/9** (2026-12-20), kể cả phản hồi trễ sau STOP và xóa khu vực khi sửa lịch | Trang nhúng 29.731 byte, flash 1.066.872 byte, chưa đo qua Wi-Fi trên board |
+| STOP trên lõi C++ | `sh simulation/web/run.sh --stop-trace` | **PASS** A bật 0 ms, tắt 1.000 ms, B không bật đến 11.000 ms | Thời gian ảo, không đo độ trễ phần cứng |
 | Thủy lực | thủ công | **CHƯA THỰC HIỆN** | Issue #14 |
 
 Mô phỏng không bao giờ thay thế kiểm thử phần cứng. Không báo PASS cho thứ chưa chạy; thiếu Docker/Node/Velxio thì báo BLOCKED.

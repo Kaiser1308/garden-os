@@ -241,6 +241,16 @@ Storage performance verification on working tree based on aab1dc1:
 - Board serial and wired LED bench BLOCKED. USB bridge present, physical output isolation unknown. No flash or reset.
 - Hydraulic BLOCKED. No actuator testing authorized.
 
+UI and native simulator verification (8aa7a1b, 2026-12-20)
+Host unit PASS 217/217 via sh tests/run.sh.
+Native STOP PASS via sh simulation/web/run.sh --stop-trace. Channel 0 ON at 0 ms and OFF at 1000 ms, no further transitions through 11000 ms.
+Chromium PASS 9/9 via node simulation/web/ui.test.mjs with PLAYWRIGHT and CHROMIUM paths set. Includes a delayed running response after STOP and remote deletion of the edited schedule's zone.
+Runner and circuit PASS 35/35 via node --test simulation/test/*.test.mjs.
+ESP32 build PASS via pio run for esp32dev and esp32dev_240_diag. RAM 78808 B, flash 1066872 B.
+Velxio simulation PASS 15/15 via VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh (esp32dev, clean tree, flash SHA-256 364eb8dd43cf9d358c440905db99ec681127f5c1f0e447b612f2b1c780708bba).
+LED bench BLOCKED, no approval.
+Hydraulic BLOCKED, no approval.
+
 Earlier verification (6146c46 unless dated otherwise):
 - ESP32 build: pio run -e esp32dev SUCCESS (pioarduino 55.03.312-1 = ESP-IDF 5.5.5, 160 MHz; RAM 27.7% = 90904 / 327680 B, Flash 81.4% = 1066340 / 1310720 B; 0 warnings with -Wall -Wextra); pio run -e esp32dev_240_diag SUCCESS (diagnostic only).
 - Simulation runner unit tests: node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs PASS 35/35.

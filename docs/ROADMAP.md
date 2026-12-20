@@ -17,9 +17,9 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #7 Automation CRUD + system API | P1 | Phần lớn xong (2026-12-04), host test: lịch tưới thêm/sửa/xoá/chạy ngay, đặt giờ, thông tin máy, chi tiết log. Còn: chưa có cài đặt hệ thống nào ghi được; chưa chạy trên board thật | board thật (chủ sở hữu) |
 | #8 Event log bền + phục hồi mất điện | P1 | Log chỉ RAM; tầng lưu A/B giảm 6.144 byte RAM tĩnh (xem kết quả 2026-12-20 bên dưới) | #1, #2 cho nghiệm thu thực địa |
 | #9 Operator dashboard | P1 | Một phần (2026-12-04): trang web tiếng Việt nằm trong firmware (`web/index.html`), test bằng trình duyệt với lõi firmware trên máy tính. CHƯA mở từ board thật qua Wi-Fi | #5, #6, board thật |
-| #10 Admin dashboard | P2 | Một phần (2026-12-04): sửa khu vực, van, lịch tưới, đặt giờ trên web. Chưa có: trang chẩn đoán, quản lý tài khoản/Wi-Fi | #9 |
+| #10 Admin dashboard | P2 | Một phần (2026-12-20): khóa lưu và xóa lịch khi khu vực biến mất. Trang chung với #9 bỏ phản hồi cũ sau STOP. Chưa có: trang chẩn đoán, quản lý tài khoản/Wi-Fi | #9 |
 | #11 Velxio MCP | P2 | Đã đánh giá (2026-12-02, nhánh feat/11-velxio-mcp, xếp chồng trên #4): MCP chỉ qua stdio trong container; import nhận sai board, không có công cụ chạy/serial/pin, compile ESP32 qua MCP không có (core thiếu); dựng được `garden.vlx` hiển thị ESP32+2 relay+2 LED; `node simulation/mcp/run.mjs` + 8 test offline. Chưa thử Codex/Cursor, chưa thêm nút/RTC, chưa kiểm điện. Xem docs/SIMULATION.md | #4 |
-| #12 Simulator lõi dùng chung | P2 | Chưa làm | ngữ nghĩa #1/#2 (harness host có thể song song) |
+| #12 Simulator lõi dùng chung | P2 | Một phần, có trace STOP với đồng hồ ảo | ngữ nghĩa #1/#2 (harness host có thể song song) |
 | #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Một phần: bản nháp mạch 12V hai van có bảng từng dây (2026-12-04, `docs/VALVE_WIRING.md`), chưa lắp, chưa chọn van/nguồn | số đo/ảnh từ chủ sở hữu |
 | #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
@@ -35,6 +35,13 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 
 ## Quy ước báo cáo kết quả
 Mỗi báo cáo ghi riêng từng dòng: host unit, build ESP32 (từng env), mô phỏng (nói rõ env/binary), bàn thử LED, thủy lực. Mỗi dòng chỉ là **PASS** (đã chạy, có lệnh + bằng chứng), **FAIL** (đã chạy, lỗi), hoặc **BLOCKED** (không chạy được, nêu lý do). Không bao giờ báo PASS cho thứ chưa chạy; mô phỏng không thay phần cứng; binary mô phỏng khác binary nạp board phải ghi rõ.
+
+### UI và mô phỏng native (2026-12-20, #9, #10, #12, #16)
+
+- #16 đã mô phỏng được trên host. `sh simulation/web/run.sh --stop-trace` chạy trên lõi C++ với RTC cố định và bước 10 ms. A có hạn 5 s. Gọi `TaskManager::stopAll` như serial ở 1 s. Kiểm tra ngay hàng đợi rỗng, cả hai đầu ra tắt và so toàn bộ trace đến 11 s. HTTP STOP còn khóa hệ thống. Velxio không chạy HTTP, nên giữ nguyên kịch bản GPIO và serial.
+- Sau lệnh trên, chạy `node simulation/web/ui.test.mjs` với Node 22+, Playwright và Chromium. Trình duyệt giữ phản hồi khi A đang chạy đến sau khi nhận trạng thái khóa, rồi trả phản hồi cũ. Hai phiên Admin kiểm tra xóa khu vực khi đang sửa lịch.
+- Đối chiếu [SWR](https://github.com/vercel/swr/blob/main/src/index/use-swr.ts) kiểm tra thứ tự yêu cầu và [TanStack Query](https://github.com/TanStack/query/blob/main/packages/query-core/src/query.ts) hủy truy vấn bằng AbortController. Trang dùng số thứ tự cho mỗi lần cập nhật gồm nhiều GET, giữ timeout và không gửi lại lệnh.
+- Còn thiếu mô phỏng nhiều ngày, lỗi nguồn, mạng và lưu trữ trong cùng harness, đo trên LAN, phân trang nhật ký và kiểm tra phần cứng.
 
 ## Checklist PR
 - [ ] Đọc issue + phụ thuộc; không viết lại phần đã xong.
