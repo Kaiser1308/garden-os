@@ -10,22 +10,23 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 5. Chọn issue chưa bị chặn tiếp theo theo `docs/ROADMAP.md` (mục "Issue map" và thứ tự phụ thuộc). M2/M3 đã xong, không làm lại.
 6. Trước khi mở PR, đi qua checklist PR trong `docs/ROADMAP.md`.
 
-## Trạng thái hiện tại (cập nhật 2026-12-02, commit 01d4fda)
+## Trạng thái hiện tại (cập nhật 2026-12-20, commit 6146c46)
 
-**Milestone hiện tại:** M6c xong ở mức host + build + mô phỏng (Wi-Fi/HTTP/auth đã có code nhưng chưa từng phục vụ request thật). Firmware vẫn **LED-only**, chưa thử board thật, chưa dùng van thật.
+**Milestone hiện tại:** M6c xong ở mức host + build + mô phỏng, và đã smoke-test serial trên board ESP32-D0WD-V3 trần (`/dev/ttyUSB0`, LED-only, chưa đấu LED/nút/RTC/Wi-Fi/van). Wi-Fi/HTTP/auth chưa từng phục vụ request thật. Firmware vẫn **LED-only**, chưa thử bàn thử LED có dây/đo trễ, chưa dùng van thật.
 
 **Việc tiếp theo:** chọn issue chưa bị chặn trong bảng thứ tự phụ thuộc ở `docs/ROADMAP.md` (mục "Issue map"). Không làm lại phần đã xong; không đọc các mục "Next sprint M2" cũ trong ROADMAP như việc hiện tại.
 
 ### Ma trận kiểm thử (báo riêng từng dòng, PASS / FAIL / BLOCKED)
-| Loại | Lệnh | Kết quả mới nhất (2026-12-02) | Ghi chú |
+| Loại | Lệnh | Kết quả mới nhất (2026-12-20, commit 6146c46) | Ghi chú |
 |---|---|---|---|
-| Host unit | `sh tests/run.sh` | **PASS 210 case / 13 suite** (11 engine, 26 config, 33 tasks, 20 budget, 24 safety, 21 storage, 14 persist, 23 api, 7 http, 9 crypto, 6 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
-| Build ESP32 | `pio run` (env `esp32dev`, 160 MHz) | **PASS**; RAM 27.7%, Flash 81.2% (1064908 / 1310720 B) | Flash còn ít chỗ |
-| Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 15/15** (gồm STOP vật lý 12, 13 và RTC/giới hạn ngày 14, 15; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
+| Host unit | `sh tests/run.sh` | **PASS 215 case / 13 suite** (11 engine, 26 config, 33 tasks, 21 budget, 26 safety, 21 storage, 14 persist, 23 api, 7 http, 9 crypto, 8 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
+| Build ESP32 | `pio run -e esp32dev` (160 MHz) & `pio run -e esp32dev_240_diag` | **PASS**; RAM 27.7% (90904 / 327680 B), Flash 81.4% (1066340 / 1310720 B); 0 cảnh báo `-Wall -Wextra` | Flash còn ít chỗ |
+| Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 15/15** (gồm STOP vật lý 12, 13 và RTC/giới hạn ngày 14, 15; container tự khởi động từ trạng thái dừng; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
 | Mô phỏng, profile chẩn đoán `esp32dev_240_diag` (240 MHz) | `pio run -e esp32dev_240_diag && SIM_ENV=esp32dev_240_diag sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` | **FAIL (blocker tái lập, Issue #3)**: panic "Cache disabled but cached memory region accessed" ngay sau boot | Binary mô phỏng ≠ binary nạp board; xem docs/SIMULATION.md |
-| Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs` | **PASS 32/32** (số test case của hai file; gồm test âm; đã thử đột biến) | Không cần Docker |
-| Trang web trong trình duyệt | `simulation/web/ui.test.mjs` (xem đầu file) | **PASS 7/7** (2026-12-04) | Lõi firmware chạy trên máy tính, van giả; chưa mở từ board thật |
-| Bàn thử LED / phần cứng thật | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
+| Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs` | **PASS 35/35** (số test case của hai file; gồm test âm; đã thử đột biến) | Không cần Docker |
+| Trang web trong trình duyệt | `simulation/web/ui.test.mjs` (xem đầu file) | **PASS 7/7** (2026-12-04; `web/index.html` không đổi; `simulation/web/server.cpp` biên dịch sạch `-Werror`) | Lõi firmware chạy trên máy tính, van giả; chưa mở từ board thật |
+| Smoke test serial trên board ESP32 trần (LED-only) | `pio run -e esp32dev -t upload --upload-port /dev/ttyUSB0` + Serial 115200 (chủ sở hữu duyệt) | **PASS** (ESP32-D0WD-V3 rev v3.1, 160 MHz): boot `LOCKED outputs=OFF`, `WDT init=259 reconf=0 add=0 subscribed=1 armed=1`, GPIO34 fail-closed `stop=1 latched=1`, `STACK_FREE_MIN 12688`, `CRYPTO selftest=PASS rng=OK health=OK`, `cryptobench 10000` = `1616 ms`, NVS bền qua `reboot` | Chưa đấu LED/nút/RTC/Wi-Fi/HTTP |
+| Bàn thử LED có dây / đo trễ STOP | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
 | Thủy lực | thủ công | **CHƯA THỰC HIỆN** | Issue #14 |
 
 Mô phỏng không bao giờ thay thế kiểm thử phần cứng. Không báo PASS cho thứ chưa chạy; thiếu Docker/Node/Velxio thì báo BLOCKED.
