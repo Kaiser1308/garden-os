@@ -32,7 +32,7 @@ Không có phần STOP (dòng 7, 8) thì chân 34 thả nổi và firmware có t
 Công tắc STOP: gạt về phía cột 23 (bên dây đỏ) là bình thường, gạt ra là STOP. Nếu `status` báo `stop=1` thì gạt sang bên kia.
 
 ## Thử sau khi cắm
-Serial 115200: `status` → `time` → `unlock` → `a 5` (LED A sáng) → `b 5` (LED B sáng) → gạt STOP khi LED đang sáng (phải tắt) → gạt về, `rearm`, `unlock`.
+Serial 115200: `status` → `time` → `rearm` → `unlock` → `a 5` (LED A sáng) → `b 5` (LED B sáng) → gạt STOP khi LED đang sáng (phải tắt) → gạt về, `rearm`, `unlock`.
 
 DS3231 mới hoặc vừa thay pin thường chưa có giờ: nếu `time` không báo `valid=1`, gõ `time 2026-12-03 20:00:00` (thay bằng giờ hiện tại) trước `unlock`, nếu không lệnh `a 5` sẽ bị từ chối. Không có DS3231 thì gõ `bench on` trước `unlock`.
 

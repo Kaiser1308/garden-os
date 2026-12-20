@@ -59,4 +59,4 @@ Transport-independent `ApiService::handle(request, now, response)`; the HTTP ser
 - Editing, disabling or deleting an automation first stops and cancels the runs it started (no budget refund). A failed save leaves the old schedule in force; the cancelled run does not resume.
 - `/system/status` also has `time` (null when the clock is not valid), `clock_valid`, `schedule_revision`; a running task has `remaining_sec` (commanded time, not water flow). `/system/info` is admin only. `/system/time` takes `{"time":"YYYY-MM-DD HH:MM:SS"}` (UTC+7).
 - Log events use names (`type`, `status`, `reason`), `/logs/:id` takes the event `seq`; `zone_id` is present only while the task is among the last 16.
-- `GET /` returns the web page without login (no data in it). There is no API call to rearm after a physical STOP (release it, then power-cycle or use serial `rearm`) or to clear a fault (serial only).
+- `GET /` returns the web page without login (no data in it). There is no API call to rearm after boot or physical STOP (release it and use serial `rearm` before admin unlock, even after a power cycle) or to clear a fault (serial only).

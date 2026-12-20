@@ -8,7 +8,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 
 | Issue | Ưu tiên | Trạng thái | Bị chặn bởi |
 |---|---|---|---|
-| #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
+| #1 STOP vật lý, watchdog, interlock | P0 | Một phần. Sau boot và STOP bắt buộc `rearm` trước `unlock`. Lỗi khởi tạo cần kiểm tra lại khi boot. `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
 | #2 DS3231/NTP + ngân sách ngày bền | P0 | Một phần (2026-12-03): DS3231 (đặt giờ qua USB) và giới hạn ngày bền đã gắn trong firmware; host test + mô phỏng 15/15. Thiết kế: `docs/superpowers/specs/2026-12-03-rtc-daily-budget-design.md`. NTP để sau. CHƯA chạy trên DS3231/board thật; chưa có giới hạn tổng mọi vùng; phải đặt giới hạn thật cho từng vùng trước khi dùng nước, và bỏ `bench on` cùng lúc với chặn LED | board thật (chủ sở hữu) |
 | #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 đã đóng; hai mục còn lại chuyển sang #14 | #14 |
 | #4 Runner Velxio + cổng CI | P1 | Đã đóng (2026-12-03): ảnh ghim digest, loopback, bất biến liên tục, PASS/FAIL/BLOCKED + report.json; chủ sở hữu xác nhận đã huỷ token Wokwi. CHƯA kiểm: chạy lại hoàn toàn offline; job mô phỏng `workflow_dispatch` chưa từng chạy trên GitHub | không |
@@ -345,3 +345,9 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 - Runner and circuit PASS, 35/35 with `node --test simulation/test/*.test.mjs`.
 - LED bench BLOCKED. No physical board access authorized.
 - Hydraulic BLOCKED. No physical testing authorized.
+
+## #1 Khôi phục sau STOP và lỗi khởi động (2026-12-20)
+
+Sau mỗi boot và STOP vật lý, nhả STOP, gửi `rearm` qua USB rồi mới `unlock` qua USB hoặc API quản trị. Cả hai chân phải tắt. Không ghi flash để nhớ STOP. Do đó mọi lần khởi động đều chốt lại, kể cả khi GPIO34 đang HIGH. `clearfault` chỉ xóa lỗi có thể phục hồi. Lỗi khởi tạo hoặc bản ghi khóa hỏng yêu cầu sửa nguyên nhân rồi boot lại thành công. Khóa bền hợp lệ vẫn cần xóa chủ động.
+
+Ca 16 thử nhả STOP, xóa lỗi, mở khóa và chạy khi chưa rearm, thêm lỗi đồng thời và reset, sau đó thử khôi phục. Host kiểm thêm BootCheck với dữ liệu vùng còn dùng được, lỗi lồng nhau và API quản trị. Chưa tiêm lỗi flash thật. Đường STOP vẫn dùng khóa chung với HTTP và flash, chưa xác nhận 100 ms. Giữ LED-only và để #1 mở.
