@@ -24,7 +24,7 @@ bool EspNetServer::begin(WifiConfig& cfg, ApiHandler& api, EspRawEntropy& entrop
     if (state_ != NetState::Off) return false;
     cfg_ = cfg; memset(&cfg, 0, sizeof cfg);
     api_ = &api; raw_ = &entropy;
-    static HttpExchange exchange(api);           // ~20 KB of buffers: static, never on a task stack
+    static HttpExchange exchange(api);           // static request and response buffers, never on a task stack
     gExchange = &exchange;
     const char* ps = pageStart; const char* pe = pageEnd;
     if (ps && pe > ps) exchange.setPage(ps, static_cast<size_t>(pe - ps) - 1);

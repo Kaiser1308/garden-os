@@ -37,6 +37,14 @@ static HttpState parse(const std::string& raw, uint32_t now = 0, size_t chunk = 
 static int status(const std::string& resp) { return atoi(resp.c_str() + 9); }
 
 int main() {
+    { const std::string payload(kApiBodyMax, 'z');
+      const std::string post = "POST /api/v1/test?q=1 HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(payload.size()) + "\r\n\r\n" + payload;
+      for (size_t chunk : {size_t(1), size_t(256), post.size()}) {
+          assert(parse(post, 0, chunk) == HttpState::Done && P.bodyLen() == payload.size());
+          assert(payload == P.body() && !strcmp(P.path(), "/api/v1/test") && !strcmp(P.query(), "q=1"));
+      }
+      assert(parse("GET / HTTP/1.1\r\n\r\n") == HttpState::Done && P.body()[0] == 0);
+      PASS("maximum body survives header reuse and the next empty request clears it"); }
     { Env x; static const char page[] = "<p>vườn</p>"; const std::string get = "GET / HTTP/1.1\r\n\r\n";
       assert(status(x.run(get)) == 404 && x.ex.tailLen() == 0); // no page built in
       x.ex.setPage(page, sizeof page - 1);

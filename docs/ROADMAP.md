@@ -331,3 +331,17 @@ Implementation references compared: [Arduino-ESP32 Preferences](https://github.c
 - Velxio 160 MHz simulation PASS, 15/15 including the repeated reboot in scenario 07. Runner/circuit unit tests PASS, 35/35.
 - LED bench and board serial BLOCKED. USB identified one CP2102; physical wiring was unknown. No upload or reset.
 - Hydraulic BLOCKED. No actuator testing authorized.
+
+## HTTP RAM measurement (2026-12-20)
+
+Compared with `f918f26`, `pio run` for esp32dev reduced static RAM from 84,760 to 78,808 bytes (5,952 freed). Flash grew by 36 bytes to 1,066,328. The single-client exchange reuses one buffer for headers, then the body, then the formatted response. Header fields are copied out before body reception. The synchronous handler must finish reading the request before response formatting starts. The API response remains separate. Each body copy is bounded by the received chunk and remaining Content-Length.
+
+The host regression covers an 8 KiB body received bytewise, in 256-byte chunks and all at once, followed by an empty GET. Velxio has no HTTP client, so existing safety scenarios apply unchanged. LAN latency and heap use remain unmeasured. Issue #6 stays open.
+
+- Host unit PASS, 217/217 across 13 suites with `sh tests/run.sh`.
+- ESP32 160 MHz build PASS. An overlapping build lost dependency files. The simulation build succeeded after that conflict.
+- ESP32 240 MHz diagnostic build PASS.
+- Simulation PASS, 15/15 with `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh`. The default container failed the image and binding check.
+- Runner and circuit PASS, 35/35 with `node --test simulation/test/*.test.mjs`.
+- LED bench BLOCKED. No physical board access authorized.
+- Hydraulic BLOCKED. No physical testing authorized.

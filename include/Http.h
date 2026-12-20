@@ -27,16 +27,18 @@ public:
     const char* method() const { return method_; }
     const char* path() const { return path_; }
     const char* query() const { return hasQuery_ ? query_ : nullptr; }
-    const char* body() const { return body_; }
+    const char* body() const { return buffer_; }
     size_t bodyLen() const { return bodyLen_; }
     const char* token() const { return token_[0] ? token_ : nullptr; } // Bearer token if it has the exact 32-hex shape
 private:
     HttpState state_ = HttpState::Head; int err_ = 0;
     uint32_t start_ = 0, last_ = 0;
-    char head_[kHttpHeadMax + 1]; size_t headLen_ = 0;
+    friend class HttpExchange; // Formats its response in the buffer after the handler consumes the request.
+    static_assert(kApiBodyMax >= kHttpHeadMax && kApiBodyMax >= kApiRespMax + 320, "HTTP scratch capacity");
+    char buffer_[kApiBodyMax + 1]; size_t headLen_ = 0;
     char method_[8]; char path_[kHttpPathMax + 1]; char query_[kHttpQueryMax + 1]; bool hasQuery_ = false;
     char token_[33];
-    char body_[kApiBodyMax + 1]; size_t bodyLen_ = 0, want_ = 0;
+    size_t bodyLen_ = 0, want_ = 0;
     bool fail(int status) { state_ = HttpState::Error; err_ = status; return false; }
     bool parseHead();
 };
@@ -56,13 +58,13 @@ public:
     bool ready() const { return ready_; }
     // The web page (flash, not copied) answers GET / without login; every command it sends still needs a session.
     void setPage(const char* html, size_t n) { page_ = html; pageLen_ = n; }
-    const char* response() const { return out_; }
+    const char* response() const { return parser_.buffer_; }
     size_t responseLen() const { return outLen_; }
     const char* tail() const { return page_; }                 // send right after response()
     size_t tailLen() const { return tailLen_; }
 private:
     ApiHandler& api_; HttpRequestParser parser_;
-    ApiResponse apiResp_; char out_[kApiRespMax + 320]; size_t outLen_ = 0; bool ready_ = false;
+    ApiResponse apiResp_; size_t outLen_ = 0; bool ready_ = false;
     const char* page_ = nullptr; size_t pageLen_ = 0, tailLen_ = 0;
     void finish(uint32_t now);
 };

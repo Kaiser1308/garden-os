@@ -16,7 +16,7 @@ bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || 
 
 void HttpRequestParser::reset(uint32_t now) {
     state_ = HttpState::Head; err_ = 0; start_ = last_ = now; headLen_ = 0; bodyLen_ = 0; want_ = 0; hasQuery_ = false;
-    method_[0] = path_[0] = query_[0] = token_[0] = body_[0] = 0;
+    method_[0] = path_[0] = query_[0] = token_[0] = buffer_[0] = 0;
 }
 
 HttpState HttpRequestParser::poll(uint32_t now) {
@@ -30,17 +30,22 @@ HttpState HttpRequestParser::feed(const uint8_t* d, size_t n, uint32_t now) {
     for (size_t i = 0; i < n && state_ != HttpState::Done && state_ != HttpState::Error; ++i) {
         const char c = static_cast<char>(d[i]);
         if (state_ == HttpState::Head) {
-            if (headLen_ >= kHttpHeadMax) { fail(headLen_ > 0 && !memchr(head_, '\n', headLen_) ? 414 : 431); break; }
-            if (c == '\n' && (headLen_ == 0 || head_[headLen_ - 1] != '\r')) { fail(400); break; } // bare LF: reject now, do not wait for a timeout
-            head_[headLen_++] = c;
-            if (headLen_ >= 4 && memcmp(head_ + headLen_ - 4, "\r\n\r\n", 4) == 0) {
-                head_[headLen_] = 0;
+            if (headLen_ >= kHttpHeadMax) { fail(headLen_ > 0 && !memchr(buffer_, '\n', headLen_) ? 414 : 431); break; }
+            if (c == '\n' && (headLen_ == 0 || buffer_[headLen_ - 1] != '\r')) { fail(400); break; } // bare LF: reject now, do not wait for a timeout
+            buffer_[headLen_++] = c;
+            if (headLen_ >= 4 && memcmp(buffer_ + headLen_ - 4, "\r\n\r\n", 4) == 0) {
+                buffer_[headLen_] = 0;
                 if (!parseHead()) break;
+                buffer_[0] = 0; // Header fields now live in their bounded destinations.
                 if (want_ == 0) state_ = HttpState::Done; else state_ = HttpState::Body;
             }
         } else if (state_ == HttpState::Body) {
-            body_[bodyLen_++] = c;
-            if (bodyLen_ >= want_) { body_[bodyLen_] = 0; state_ = HttpState::Done; }
+            const size_t remaining = want_ - bodyLen_;
+            const size_t count = n - i < remaining ? n - i : remaining;
+            memcpy(buffer_ + bodyLen_, d + i, count);
+            bodyLen_ += count;
+            i += count - 1;
+            if (bodyLen_ >= want_) { buffer_[bodyLen_] = 0; state_ = HttpState::Done; }
         }
     }
     return state_;
@@ -49,12 +54,12 @@ HttpState HttpRequestParser::feed(const uint8_t* d, size_t n, uint32_t now) {
 bool HttpRequestParser::parseHead() {
     // Strict line endings: every CR must be followed by LF and every LF preceded by CR; no other control bytes.
     for (size_t i = 0; i < headLen_; ++i) {
-        const unsigned char c = static_cast<unsigned char>(head_[i]);
-        if (c == '\r') { if (i + 1 >= headLen_ || head_[i + 1] != '\n') return fail(400); }
-        else if (c == '\n') { if (i == 0 || head_[i - 1] != '\r') return fail(400); }
+        const unsigned char c = static_cast<unsigned char>(buffer_[i]);
+        if (c == '\r') { if (i + 1 >= headLen_ || buffer_[i + 1] != '\n') return fail(400); }
+        else if (c == '\n') { if (i == 0 || buffer_[i - 1] != '\r') return fail(400); }
         else if (c < 0x20 || c == 0x7F) return fail(400);
     }
-    const char* p = head_; const char* end = head_ + headLen_;
+    const char* p = buffer_; const char* end = buffer_ + headLen_;
     const char* eol = strstr(p, "\r\n");
     if (!eol || eol == p) return fail(400);
     // ---- request line: METHOD SP target SP HTTP/1.x
@@ -169,18 +174,18 @@ size_t httpFormatError(int status, char* out, size_t cap) {
 void HttpExchange::begin(uint32_t now) { parser_.reset(now); ready_ = false; outLen_ = 0; tailLen_ = 0; }
 
 void HttpExchange::finish(uint32_t now) {
-    if (parser_.state() == HttpState::Error) outLen_ = httpFormatError(parser_.errorStatus(), out_, sizeof out_);
+    if (parser_.state() == HttpState::Error) outLen_ = httpFormatError(parser_.errorStatus(), parser_.buffer_, sizeof parser_.buffer_);
     else if (page_ && !strcmp(parser_.method(), "GET") && !strcmp(parser_.path(), "/")) {
         tailLen_ = pageLen_;
-        outLen_ = static_cast<size_t>(snprintf(out_, sizeof out_, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %u\r\nConnection: close\r\n"
+        outLen_ = static_cast<size_t>(snprintf(parser_.buffer_, sizeof parser_.buffer_, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %u\r\nConnection: close\r\n"
             "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
             "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
             static_cast<unsigned>(pageLen_)));
     } else {
         ApiRequest req{parser_.method(), parser_.path(), parser_.query(), parser_.bodyLen() ? parser_.body() : nullptr, parser_.bodyLen(), parser_.token()};
         api_.handle(req, now, apiResp_);
-        outLen_ = httpFormat(apiResp_.status, apiResp_.body, strlen(apiResp_.body), out_, sizeof out_);
-        if (outLen_ == 0) outLen_ = httpFormatError(500, out_, sizeof out_);
+        outLen_ = httpFormat(apiResp_.status, apiResp_.body, strlen(apiResp_.body), parser_.buffer_, sizeof parser_.buffer_);
+        if (outLen_ == 0) outLen_ = httpFormatError(500, parser_.buffer_, sizeof parser_.buffer_);
     }
     ready_ = true;
 }
