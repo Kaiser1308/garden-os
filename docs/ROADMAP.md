@@ -23,8 +23,8 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Một phần: bản nháp mạch 12V hai van có bảng từng dây (2026-12-04, `docs/VALVE_WIRING.md`), chưa lắp, chưa chọn van/nguồn | số đo/ảnh từ chủ sở hữu |
 | #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
-| #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Không mô phỏng được (không tạo được hàng đợi qua serial); chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
-| #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: chưa kiểm mất điện thật, chưa có API lịch | #7, #8 cho phần còn lại |
+| #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Runner kiểm từng cạnh lên GPIO25/26 sau STOP (kịch bản 05/10/12). Trường hợp A chạy+B chờ chỉ có trên host vì serial trả BUSY; chưa đo bàn thử LED | bàn thử LED (chủ sở hữu) |
+| #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: chưa kiểm mất điện thật, cần test DELETE qua transport cùng mất điện/lỗi ghi | #7, #8 cho phần còn lại |
 | #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Đã sửa (2026-12-03), host test: lịch được lưu lại sau khi đổi zone; lúc boot, lịch của zone đã xoá bị bỏ và lịch vượt max bị tắt thay vì fault. Giới hạn: nếu mọi lần lưu lịch đều lỗi trong khi hạ rồi nâng lại max, lịch có thể bật lại sau reboot. Chưa thử mất điện thật | #7, #8 cho phần còn lại |
 | #19 request_id gửi lại có thể tưới lần hai | P1 | Đã sửa (2026-12-03), host test: trả 409 `REQUEST_ALREADY_PROCESSED`. Chỉ nhớ 8 mã gần nhất, mất khi reboot (docs/API_SPEC.md) | không |
 | #20 Hai job crypto tranh chấp | P1 | Đã sửa (2026-12-03): `WorkerSlot` nhận job bằng atomic; host test nhiều thread. CHƯA chạy trên hai lõi ESP32 thật | board thật (chủ sở hữu) |
@@ -345,3 +345,7 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 - Runner and circuit PASS, 35/35 with `node --test simulation/test/*.test.mjs`.
 - LED bench BLOCKED. No physical board access authorized.
 - Hydraulic BLOCKED. No physical testing authorized.
+
+## Đối chiếu 18 issue và kiểm tra STOP (2026-12-20)
+
+[Bảng bằng chứng và việc tiếp theo](AUDIT_2026-12-20.md) ghi các tiêu chí còn mở theo từng issue. Với #1 và #16, cấu hình pad lỗi giữ STOP và runner bắt xung ngắn sau STOP trên cả hai đầu ra. Host PASS 217/217, build PASS ở hai profile, Velxio PASS 15/15 trên artifact 160 MHz, runner/mạch PASS 36/36, trình duyệt native PASS 7/7. SHA-256 và lệnh tái lập nằm trong TEST_RESULTS.txt. Bàn LED BLOCKED và thuỷ lực BLOCKED vì cần chủ sở hữu duyệt.

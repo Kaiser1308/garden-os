@@ -21,10 +21,10 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 |---|---|---|---|
 | Host unit | `sh tests/run.sh` | **PASS 217 case / 13 suite** (11 engine, 26 config, 33 tasks, 21 budget, 26 safety, 22 storage, 14 persist, 23 api, 8 http, 9 crypto, 8 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
 | Build ESP32 | `pio run -e esp32dev` (160 MHz) & `pio run -e esp32dev_240_diag` | **PASS**; RAM 24.1% (78808 / 327680 B), Flash 81.4% (1066328 / 1310720 B); 0 cảnh báo `-Wall -Wextra` | Flash còn ít chỗ |
-| Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 15/15** (kịch bản 07 qua hai lần reboot; gồm STOP vật lý 12, 13 và RTC/giới hạn ngày 14, 15; container tự khởi động từ trạng thái dừng; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
+| Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 15/15** (kịch bản 07 qua hai lần reboot; gồm STOP vật lý 12, 13 và RTC/giới hạn ngày 14, 15; 05/10/12 theo dõi từng cạnh lên sau STOP; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |
 | Mô phỏng, profile chẩn đoán `esp32dev_240_diag` (240 MHz) | `pio run -e esp32dev_240_diag && SIM_ENV=esp32dev_240_diag sh simulation/run.sh simulation/scenarios/01_safe_boot.test.yaml` | **FAIL (blocker tái lập, Issue #3)**: panic "Cache disabled but cached memory region accessed" ngay sau boot | Binary mô phỏng ≠ binary nạp board; xem docs/SIMULATION.md |
-| Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs` | **PASS 35/35** (số test case của hai file; gồm test âm; đã thử đột biến) | Không cần Docker |
-| Trang web trong trình duyệt | `simulation/web/ui.test.mjs` (xem đầu file) | **PASS 7/7** (2026-12-04; `web/index.html` không đổi; `simulation/web/server.cpp` biên dịch sạch `-Werror`) | Lõi firmware chạy trên máy tính, van giả; chưa mở từ board thật |
+| Tự kiểm tra runner (emulator giả) | `node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs` | **PASS 36/36** (gồm hồi quy xung HIGH rồi LOW ngay trong cửa sổ lệnh STOP) | Không cần Docker |
+| Trang web trong trình duyệt | `simulation/web/ui.test.mjs` (xem đầu file) | **PASS 7/7** (2026-12-20; `simulation/web/server.cpp` biên dịch sạch `-Werror`) | Lõi firmware chạy trên máy tính, van giả; chưa mở từ board thật |
 | Smoke test serial trên board ESP32 trần (LED-only) | `pio run -e esp32dev -t upload --upload-port /dev/ttyUSB0` + Serial 115200 (chủ sở hữu duyệt) | **PASS** (commit 6146c46, ESP32-D0WD-V3 rev v3.1, 160 MHz): boot `LOCKED outputs=OFF`, `WDT init=259 reconf=0 add=0 subscribed=1 armed=1`, GPIO34 fail-closed `stop=1 latched=1`, `STACK_FREE_MIN 12688`, `CRYPTO selftest=PASS rng=OK health=OK`, `cryptobench 10000` = `1616 ms`, NVS bền qua `reboot` | Chưa đấu LED/nút/RTC/Wi-Fi/HTTP |
 | Bàn thử LED có dây / đo trễ STOP | thủ công | **CHƯA THỰC HIỆN** (cần chủ sở hữu) | Issue #14 |
 | Thủy lực | thủ công | **CHƯA THỰC HIỆN** | Issue #14 |
@@ -33,6 +33,8 @@ Mô phỏng không bao giờ thay thế kiểm thử phần cứng. Không báo 
 
 ### Khuyết điểm đã biết (không được che)
 STOP vật lý GPIO34 đã gắn trong firmware (chỉ bàn thử LED, fail-closed, chưa đo phần cứng). DS3231 và giới hạn tưới mỗi ngày đã gắn trong firmware (Issue #2, chưa chạy trên board thật): chưa đặt giờ thì từ chối tưới, thử LED không có RTC thì gõ `bench on`. Log sự kiện chỉ nằm RAM (Issue #8). Trang web và API lịch tưới đã có trong firmware (Issue #7, #9, #10) nhưng chưa từng mở từ board thật; xoá lỗi phải dùng cáp USB; sau khi nhấn STOP vật lý thì nhả nút rồi tắt/bật nguồn, hoặc gõ `rearm` qua USB.
+
+Xem [đối chiếu 18 issue và các mốc còn lại](docs/AUDIT_2026-12-20.md).
 
 ## Tài liệu
 | File | Nội dung |
