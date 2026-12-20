@@ -5,6 +5,8 @@
 // Plain HTTP, no TLS: trusted LAN only.
 #ifdef ARDUINO
 #include <atomic>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include "Provision.h"
 #include "Gateway.h"
 #include "Esp32Crypto.h"
@@ -12,10 +14,11 @@ namespace garden {
 class FreeRtosMutex : public Lockable {
 public:
     FreeRtosMutex();
-    bool begin(); // call once from setup() before starting worker/network tasks
+    bool begin(); // call once from setup() before starting worker/network tasks (static allocation, fail-closed)
     void lock() override; void unlock() override;
 private:
-    void* h_ = nullptr;
+    SemaphoreHandle_t h_ = nullptr;
+    StaticSemaphore_t buf_{};
 };
 enum class NetState : uint8_t { Off, Connecting, Listening, Failed };
 class EspNetServer {

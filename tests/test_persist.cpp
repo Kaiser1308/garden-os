@@ -108,6 +108,7 @@ int main() {
       bad.nextId = 1; bad.s[0].minuteOfDay = 1500; assert(b.sc.restore(bad) == Status::InvalidPayload);
       bad.s[0].minuteOfDay = 5;
       for (const char* sid : {"sched_1", "sched_001x", "sched_000"}) { memset(bad.s[0].id, 0, kIdLen); strcpy(bad.s[0].id, sid); assert(b.sc.restore(bad) == Status::InvalidPayload); }
+      strcpy(bad.s[0].id, "sched_001"); bad.nextId = 100000; assert(b.sc.restore(bad) == Status::InvalidPayload);
       PASS("schedule restore revalidates references, limits and ID counter"); }
     // ---- issue #18: a committed zone edit never leaves schedules that break (or revive after) the next boot.
     // lost = 0: both records saved; 1: the schedule save after the config save is lost (failure / power loss).

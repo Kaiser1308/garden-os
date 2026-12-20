@@ -149,30 +149,29 @@ ApiGateway gateway(api, auth, crypto.hasher(), fwLock);
 EspNetServer net;
 WifiStaging wifiStage;
 bool wifiOk = false;
-struct UserJob { char name[kUserNameMax + 1]; char pass[kPasswordMax + 1]; Role role; volatile bool done; Status st; } ujob;
+struct UserJob {
+    char name[kUserNameMax + 1]; char pass[kPasswordMax + 1]; Role role; std::atomic<bool> done{false}; Status st;
+    void reset() { memset(name, 0, sizeof name); memset(pass, 0, sizeof pass); role = Role::None; st = Status::StorageError; done.store(false, std::memory_order_relaxed); }
+} ujob;
 bool userPending = false;
 void userJobFn(void*) { // runs on the crypto worker: hash without holding the firmware lock
     ujob.st = provisionUser(auth, crypto.directHasher(), fwLock, ujob.name, ujob.pass, ujob.role);
     memset(ujob.pass, 0, sizeof ujob.pass);
-    std::atomic_thread_fence(std::memory_order_release);
-    ujob.done = true;
+    ujob.done.store(true, std::memory_order_release);
 }
 CryptoCheck chk; CryptoBench bench; bool chkPending = false, benchPending = false;
 void pollCrypto() {
     char m[96];
-    if (userPending && ujob.done) {
-        std::atomic_thread_fence(std::memory_order_acquire);
+    if (userPending && ujob.done.load(std::memory_order_acquire)) {
         userPending = false;
         say(ujob.st == Status::Ok ? "OK user added" : ujob.st == Status::Busy ? "USER_ADD_FAILED BUSY" : ujob.st == Status::LimitReached ? "USER_ADD_FAILED LIMIT" : ujob.st == Status::InvalidPayload ? "USER_ADD_FAILED INVALID" : "USER_ADD_FAILED STORAGE");
     }
-    if (chkPending && chk.done) {
-        std::atomic_thread_fence(std::memory_order_acquire);
+    if (chkPending && chk.done.load(std::memory_order_acquire)) {
         chkPending = false;
         snprintf(m, sizeof m, "CRYPTO selftest=%s rng_source=%s rng=%s health=%s", chk.selfTest ? "PASS" : "FAIL", chk.rngReady ? "READY" : "NOT_READY", chk.rngOk ? "OK" : "FAIL", chk.rngHealthy ? "OK" : "FAIL");
         say(m);
     }
-    if (benchPending && bench.done) {
-        std::atomic_thread_fence(std::memory_order_acquire);
+    if (benchPending && bench.done.load(std::memory_order_acquire)) {
         benchPending = false;
         snprintf(m, sizeof m, "CRYPTO_BENCH iterations=%u ms=%u result=%s", static_cast<unsigned>(bench.iterations), static_cast<unsigned>(bench.us / 1000), bench.result == CryptoResult::Ok ? "OK" : "FAIL");
         say(m);
@@ -281,10 +280,11 @@ void command(const char* cmd) {
             const Role role = (rl == 5 && !strncmp(sp + 1, "admin", 5)) ? Role::Admin : (rl == 8 && !strncmp(sp + 1, "operator", 8)) ? Role::Operator : Role::None;
             const char* pw = sp2 + 1;
             if (role == Role::None || strlen(pw) > kPasswordMax) { say("INVALID"); return; }
+            if (!crypto.beginOk()) { say("CRYPTO unavailable"); return; }
             if (userPending) { say("BUSY"); return; }
-            memset(&ujob, 0, sizeof ujob);
+            ujob.reset();
             memcpy(ujob.name, p, static_cast<size_t>(sp - p)); strcpy(ujob.pass, pw); ujob.role = role;
-            if (!crypto.startWorker(userJobFn, nullptr)) { memset(&ujob, 0, sizeof ujob); say("BUSY"); return; }
+            if (!crypto.startWorker(userJobFn, nullptr)) { ujob.reset(); say("BUSY"); return; }
             userPending = true; say("USER_ADD started"); return;
         }
         say("INVALID"); return;
@@ -349,6 +349,7 @@ void pollSerial() {
 void setup() {
     gpio_set_direction(GPIO_NUM_34, GPIO_MODE_INPUT); // input-only pad, external pull-down; configured before safety.begin(): the first sample decides the initial STOP state
     output.begin(); engine.begin();
+    Serial.setTxBufferSize(512); // enough headroom for boot diagnostics so say() stays non-blocking without dropping WDT line
     Serial.begin(115200);
     say("GARDEN_OS_BOOT state=LOCKED outputs=OFF"); // simulation scenarios key on this line
     const esp_task_wdt_config_t wcfg = {kWatchdogSeconds * 1000u, 0, true}; // timeout_ms, idle_core_mask, panic -> reset -> boots LOCKED
@@ -364,8 +365,9 @@ void setup() {
     watchdog.setArmed(wdtArmed); // known before safety.begin(): an unarmed watchdog faults the supervisor (locked, outputs OFF)
     { char m[96]; snprintf(m, sizeof m, "WDT init=%d reconf=%d add=%d subscribed=%d armed=%d", static_cast<int>(initRc), static_cast<int>(reconfRc), static_cast<int>(addRc), subscribed ? 1 : 0, wdtArmed ? 1 : 0); say(m); }
     bootStack();
-    fwLock.begin(); // create shared mutex while still single-threaded, before worker/network tasks start
-    const bool cryptoOk = crypto.begin();
+    const bool lockOk = fwLock.begin(); // static mutex while still single-threaded, before worker/network tasks start
+    if (!lockOk) { safety.raiseFault(FaultReason::BootCheck, millis()); say("BOOT_FAULT lock"); }
+    const bool cryptoOk = lockOk && crypto.begin();
     say(cryptoOk ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // failure leaves crypto, auth and the network unavailable; irrigation is unaffected
     crypto.setLock(&fwLock);
     api.attach(sched, boardPort);

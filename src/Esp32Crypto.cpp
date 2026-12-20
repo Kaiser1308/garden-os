@@ -67,8 +67,7 @@ bool FreeRtosJobRunner::start(HashJob& job, PasswordHasher& inner) { return task
 bool FreeRtosJobRunner::startFn(void (*fn)(void*), void* ctx) { return task_ && wakeIf(slot_.submit(fn, ctx)); }
 bool FreeRtosJobRunner::waitDone(HashJob& job, uint32_t timeoutMs) {
     const uint32_t t0 = millis();
-    while (!job.done) { if (millis() - t0 >= timeoutMs) return false; vTaskDelay(1); }
-    std::atomic_thread_fence(std::memory_order_acquire); // pairs with WorkerSlot::run(): result is visible once done is
+    while (!job.done.load(std::memory_order_acquire)) { if (millis() - t0 >= timeoutMs) return false; vTaskDelay(1); }
     return true;
 }
 
@@ -91,12 +90,11 @@ void EspCryptoStack::checkJob(void* p) {
     c->rngOk = s->rng_.fill(buf, sizeof buf); c->rngHealthy = s->rng_.healthy();
     if (s->lock_) s->lock_->unlock();
     memset(buf, 0, sizeof buf);                              // bytes are discarded, never printed
-    std::atomic_thread_fence(std::memory_order_release);
-    c->done = true;
+    c->done.store(true, std::memory_order_release);
 }
 bool EspCryptoStack::startCheck(CryptoCheck& out) {
-    if (!ok_ || (check_ && !check_->done)) return false;
-    out = CryptoCheck(); check_ = &out;
+    if (!ok_ || (check_ && !check_->done.load(std::memory_order_acquire))) return false;
+    out.reset(); check_ = &out;
     if (!runner_.startFn(checkJob, this)) { check_ = nullptr; return false; }
     return true;
 }
@@ -106,12 +104,11 @@ void EspCryptoStack::benchJob(void* p) {
     const uint32_t t0 = micros();
     b->result = s->direct_.hash(salt, b->iterations, "bench-only-pw", out);
     b->us = micros() - t0; memset(out, 0, sizeof out);
-    std::atomic_thread_fence(std::memory_order_release);
-    b->done = true;
+    b->done.store(true, std::memory_order_release);
 }
 bool EspCryptoStack::startBench(CryptoBench& out, uint32_t iterations) {
-    if (!ok_ || (bench_ && !bench_->done)) return false;
-    out = CryptoBench(); out.iterations = iterations; bench_ = &out;
+    if (!ok_ || (bench_ && !bench_->done.load(std::memory_order_acquire))) return false;
+    out.reset(iterations); bench_ = &out;
     if (!runner_.startFn(benchJob, this)) { bench_ = nullptr; return false; }
     return true;
 }

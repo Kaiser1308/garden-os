@@ -62,8 +62,14 @@ private:
 };
 
 // Result of the asynchronous self-check (never contains random bytes or key material).
-struct CryptoCheck { volatile bool done = false; bool selfTest = false; bool rngReady = false; bool rngOk = false; bool rngHealthy = false; uint32_t selfTestUs = 0; };
-struct CryptoBench { volatile bool done = false; CryptoResult result = CryptoResult::Failed; uint32_t iterations = 0; uint32_t us = 0; };
+struct CryptoCheck {
+    std::atomic<bool> done{false}; bool selfTest = false; bool rngReady = false; bool rngOk = false; bool rngHealthy = false; uint32_t selfTestUs = 0;
+    void reset() { selfTest = rngReady = rngOk = rngHealthy = false; selfTestUs = 0; done.store(false, std::memory_order_relaxed); }
+};
+struct CryptoBench {
+    std::atomic<bool> done{false}; CryptoResult result = CryptoResult::Failed; uint32_t iterations = 0; uint32_t us = 0;
+    void reset(uint32_t it = 0) { result = CryptoResult::Failed; iterations = it; us = 0; done.store(false, std::memory_order_relaxed); }
+};
 
 class EspCryptoStack {
 public:

@@ -36,7 +36,12 @@ bool pbkdf2SelfTest(Pbkdf2Backend& b);
 // ---- isolation of the expensive work from the realtime loop
 struct HashJob {
     uint8_t salt[16]; uint32_t iterations; char password[kPasswordMax + 1];
-    uint8_t out[32]; CryptoResult result; volatile bool done;
+    uint8_t out[32]; CryptoResult result; std::atomic<bool> done{false};
+    void reset() {
+        memset(salt, 0, sizeof salt); iterations = 0;
+        memset(password, 0, sizeof password); memset(out, 0, sizeof out);
+        result = CryptoResult::Failed; done.store(false, std::memory_order_relaxed);
+    }
 };
 class JobRunner {   // runs job on a separate low-priority worker; one job at a time
 public:

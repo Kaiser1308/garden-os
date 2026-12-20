@@ -33,24 +33,23 @@ void WorkerSlot::run() {
     HashJob* j = job_;
     if (j) j->result = inner_->hash(j->salt, j->iterations, j->password, j->out); else fn_(ctx_);
     state_ = Idle;                 // free before done: whoever waits for done can submit again at once
-    if (j) { std::atomic_thread_fence(std::memory_order_release); j->done = true; }
+    if (j) j->done.store(true, std::memory_order_release);
 }
 
 CryptoResult IsolatedHasher::hash(const uint8_t salt[16], uint32_t iterations, const char* password, uint8_t out[32]) {
     memset(out, 0, 32);
     if (!guard_.allowed()) return CryptoResult::Failed;        // never on the safety loop task
-    if (inFlight_) { if (!job_.done) return CryptoResult::Busy; inFlight_ = false; memset(&job_, 0, sizeof job_); } // previous job timed out; reap only once it truly finished
+    if (inFlight_) { if (!job_.done.load(std::memory_order_acquire)) return CryptoResult::Busy; inFlight_ = false; job_.reset(); } // previous job timed out; reap only once it truly finished
     const size_t n = password ? strlen(password) : 0;
     if (!salt || n == 0 || n > kPasswordMax) return CryptoResult::Failed;
-    memset(&job_, 0, sizeof job_);
+    job_.reset();
     memcpy(job_.salt, salt, 16); job_.iterations = iterations; memcpy(job_.password, password, n);
-    job_.result = CryptoResult::Failed; job_.done = false;
     inFlight_ = true;
-    if (!runner_.start(job_, inner_)) { inFlight_ = false; memset(&job_, 0, sizeof job_); return CryptoResult::Busy; }
+    if (!runner_.start(job_, inner_)) { inFlight_ = false; job_.reset(); return CryptoResult::Busy; }
     if (!runner_.waitDone(job_, timeoutMs_)) return CryptoResult::Failed;   // stays inFlight_; result (if it ever arrives) is discarded
     const CryptoResult r = job_.result;
     if (r == CryptoResult::Ok) memcpy(out, job_.out, 32);
-    memset(&job_, 0, sizeof job_); inFlight_ = false;           // wipe the password copy
+    job_.reset(); inFlight_ = false;           // wipe the password copy
     return r;
 }
 

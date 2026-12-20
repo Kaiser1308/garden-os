@@ -14,9 +14,9 @@ extern const char pageEnd[] asm("_binary_web_index_html_end") __attribute__((wea
 namespace garden {
 
 FreeRtosMutex::FreeRtosMutex() {}
-bool FreeRtosMutex::begin() { if (!h_) h_ = xSemaphoreCreateMutex(); return h_ != nullptr; }
-void FreeRtosMutex::lock() { if (!h_) h_ = xSemaphoreCreateMutex(); if (h_) xSemaphoreTake(static_cast<SemaphoreHandle_t>(h_), portMAX_DELAY); }
-void FreeRtosMutex::unlock() { if (h_) xSemaphoreGive(static_cast<SemaphoreHandle_t>(h_)); }
+bool FreeRtosMutex::begin() { if (!h_) h_ = xSemaphoreCreateMutexStatic(&buf_); return h_ != nullptr; }
+void FreeRtosMutex::lock() { if (h_) xSemaphoreTake(h_, portMAX_DELAY); }
+void FreeRtosMutex::unlock() { if (h_) xSemaphoreGive(h_); }
 
 namespace { HttpExchange* gExchange = nullptr; }
 
@@ -66,12 +66,14 @@ void EspNetServer::run() {
             else { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
         }
         // feed whatever has arrived (bounded per pass), then check for completion/timeouts
+        bool progressed = false;
         int avail = client.available();
         if (avail > 0) {
             const int r = client.read(buf, avail > (int)sizeof buf ? sizeof buf : (size_t)avail);
-            if (r > 0) { silent = false; gExchange->feed(buf, static_cast<size_t>(r), millis()); }
+            if (r > 0) { silent = false; progressed = true; gExchange->feed(buf, static_cast<size_t>(r), millis()); }
             else if (r < 0) { client.stop(); haveClient = false; continue; }
-        } else {
+        }
+        if (!progressed) {
             // Browsers open spare connections and send nothing on them: never let one hold up a waiting request (it may be a STOP).
             if (silent && now - acceptedAt > 100 && server.hasClient()) { client.stop(); haveClient = false; continue; }
             gExchange->poll(millis());

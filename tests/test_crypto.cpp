@@ -36,8 +36,8 @@ struct FakeRunner : JobRunner {
     bool start(HashJob& j, PasswordHasher& in) override { if (mode == Refuse) return false; ++starts; last = &j; inner = &in;
         if (mode == Inline) { finish(); }
         return true; }
-    void finish() { last->result = inner->hash(last->salt, last->iterations, last->password, last->out); last->done = true; }
-    bool waitDone(HashJob& j, uint32_t) override { return j.done; } };
+    void finish() { last->result = inner->hash(last->salt, last->iterations, last->password, last->out); last->done.store(true, std::memory_order_release); }
+    bool waitDone(HashJob& j, uint32_t) override { return j.done.load(std::memory_order_acquire); } };
 struct Guard : ContextGuard { bool ok = true; int asked = 0; bool allowed() override { ++asked; return ok; } };
 
 struct Raw : RawEntropy {
@@ -150,11 +150,10 @@ int main() {
                   ++accepted; while (!ran[t]) { if (std::chrono::steady_clock::now() > end) { ++lost; break; } std::this_thread::yield(); }
                   if (ran[t] > 1) ++wrong;
               } else {
-                  static HashJob jobs[4]; HashJob& j = jobs[t]; memset(&j, 0, sizeof j); memcpy(j.salt, &i, sizeof i); j.salt[15] = (uint8_t)(t + 1);
+                  static HashJob jobs[4]; HashJob& j = jobs[t]; j.reset(); memcpy(j.salt, &i, sizeof i); j.salt[15] = (uint8_t)(t + 1);
                   if (!slot.submit(j, echo)) continue;
-                  ++accepted; while (!j.done) { if (std::chrono::steady_clock::now() > end) { ++lost; break; } std::this_thread::yield(); }
-                  std::atomic_thread_fence(std::memory_order_acquire);
-                  if (j.done && (j.result != CryptoResult::Ok || memcmp(j.out, j.salt, 16))) ++wrong;
+                  ++accepted; while (!j.done.load(std::memory_order_acquire)) { if (std::chrono::steady_clock::now() > end) { ++lost; break; } std::this_thread::yield(); }
+                  if (j.done.load(std::memory_order_acquire) && (j.result != CryptoResult::Ok || memcmp(j.out, j.salt, 16))) ++wrong;
               } } });
       for (auto& x : ts) x.join();
       stop = true; worker.join();

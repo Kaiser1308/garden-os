@@ -77,6 +77,7 @@ int main() {
         {"POST /x HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 1\r\nContent-Type: application/json\r\n\r\n", 417, "expect"},
         {"POST /x HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", 415, "no content-type"}, {"POST /x HTTP/1.1\r\nContent-Length: 2\r\nContent-Type: text/plain\r\n\r\n{}", 415, "text/plain"},
         {"POST /x HTTP/1.1\r\nContent-Length: 2\r\nContent-Type: application/jsonx\r\n\r\n{}", 415, "json prefix spoof"},
+        {"POST /x HTTP/1.1\r\nContent-Length: 2\r\nContent-Type: application/json foo\r\n\r\n{}", 415, "json trailing token"},
         {"GET /x HTTP/1.1\r\nAuthorization: Bearer a\r\nAuthorization: Bearer b\r\n\r\n", 400, "duplicate auth"},
         {"GET /x HTTP/1.1\r\nX: " + std::string(kHttpHeadMax, 'a') + "\r\n\r\n", 431, "huge header"},
         {std::string(kHttpHeadMax + 10, 'A'), 414, "endless request line"},

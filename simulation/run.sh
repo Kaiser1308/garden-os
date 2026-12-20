@@ -28,7 +28,7 @@ pio run -e esp32dev || { echo "FAIL: BUILD FAILED"; exit 1; }
 want_bind="127.0.0.1:$PORT"
 if docker inspect "$C" >/dev/null 2>&1; then
   have_img=$(docker inspect --format '{{.Config.Image}}' "$C")
-  have_bind=$(docker inspect --format '{{with (index .HostConfig.PortBindings "80/tcp")}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}' "$C" 2>/dev/null)
+  have_bind=$(docker inspect --format '{{with (index .HostConfig.PortBindings "80/tcp")}}{{if eq (len .) 1}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}{{end}}' "$C" 2>/dev/null)
   if [ "$have_img" != "$IMAGE" ] || [ "$have_bind" != "$want_bind" ]; then
     if [ "${VELXIO_RECREATE:-0}" = 1 ]; then
       echo "Recreating container $C (image '$have_img' binding '$have_bind' -> pinned image, binding $want_bind)"
