@@ -6,10 +6,11 @@
 #include <nvs.h>
 #include "Storage.h"
 namespace garden {
+bool nvsReady();
 class NvsBlobStore : public BlobStore {
 public:
     explicit NvsBlobStore(const char* ns = "garden") : ns_(ns) {}
-    bool begin() { return ok_ = ok_ || nvs_open(ns_, NVS_READWRITE, &h_) == ESP_OK; }
+    bool begin() { return ok_ = nvsReady() && (ok_ || nvs_open(ns_, NVS_READWRITE, &h_) == ESP_OK); }
     ReadResult read(const char* key, uint8_t* buf, size_t cap, size_t& len) override {
         if (!ok_) return ReadResult::Error;
         size_t n = 0;

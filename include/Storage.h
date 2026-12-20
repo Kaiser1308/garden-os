@@ -77,6 +77,7 @@ private:
 class DurableConfigStorage : public ConfigStorage {
 public:
     explicit DurableConfigStorage(BlobStore& s) : obj_(s, "cfg", 0x47434647u) {}
+    void blockWrites() { blocked_ = true; }
     bool save(const ConfigState& c) override { return !blocked_ && obj_.save(c); }
     // Corrupt => caller must keep outputs locked and require explicit recovery (never auto-format). Saves are refused until a
     // load succeeds: the config in RAM is then empty and would replace the real one.
@@ -88,6 +89,7 @@ private:
 class DurableScheduleStorage : public ScheduleStorage {
 public:
     explicit DurableScheduleStorage(BlobStore& s) : obj_(s, "sched", 0x47534348u) {}
+    void blockWrites() { blocked_ = true; }
     bool save(const ScheduleState& st) override { return !blocked_ && obj_.save(st); }
     LoadResult load(ScheduleState& st) { const LoadResult r = obj_.load(st); blocked_ = r == LoadResult::Corrupt; return r; } // as above
 private:
@@ -115,12 +117,20 @@ private:
 // visible but the caller gets false). Unreadable store => exhausted (fail closed).
 class DurableIdAllocator : public IdAllocator {
 public:
-    explicit DurableIdAllocator(BlobStore& s) : obj_(s, "ids", 0x47494453u) {}
-    void begin() { Counters c; const LoadResult r = obj_.load(c); ok_ = r != LoadResult::Corrupt; if (r == LoadResult::Ok) c_ = c; }
+    explicit DurableIdAllocator(BlobStore& s)
+        : obj_(s, "ids", 0x47494453u), floor_(s, "idfloor", 0x47494446u) {}
+    void begin();
     bool next(IdKind kind, uint32_t& out) override;
-    void raiseTo(IdKind kind, uint32_t n) override { uint32_t& c = c_.v[kind == IdKind::Device ? 0 : 1]; if (c < n) c = n; } // made durable by next()
+    void raiseTo(IdKind kind, uint32_t n) override {
+        // Called on config restore even if all entities were deleted.
+        if (!history_) ok_ = false;
+        uint32_t& c = c_.v[kind == IdKind::Device ? 0 : 1];
+        if (c < n) c = n;
+    }
 private:
     struct Counters { uint32_t v[2]; };
-    DurableObject<Counters> obj_; Counters c_{{0, 0}}; bool ok_ = false;
+    DurableObject<Counters> obj_, floor_;
+    bool history_ = false;
+    Counters c_{{0, 0}}; bool ok_ = false;
 };
 }

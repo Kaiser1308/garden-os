@@ -66,6 +66,8 @@ void ConfigManager::stopIfActiveOn(int channel) {
 }
 Status ConfigManager::commit(ConfigState& candidate) {
     if (state_.revision == UINT32_MAX) return Status::StorageError;
+    for (uint8_t i = 0; i < observerCount_; ++i)
+        if (!observers_[i]->beforeCommit()) return Status::StorageError;
     candidate.revision = state_.revision + 1;
     if (!storage_.save(candidate)) return Status::StorageError; // old config stays in force
     state_ = candidate;

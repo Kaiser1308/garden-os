@@ -192,6 +192,7 @@ void bootStack() {
     cfg.addObserver(&tasks); cfg.addObserver(&sched);
     tasks.setLog(&events); safety.setLog(&events);
     const bool nvsOk = nvs.begin(); // must precede safety.begin(): the persistent fault lock lives in NVS
+    say(nvsOk ? "NVS ready" : "NVS unavailable");
     budget.begin();                // must precede safety.begin() too: that is where a damaged budget record becomes a fault
     tasks.setBudget(&budget, &wallClock);
     safety.begin(now);
@@ -213,7 +214,14 @@ void bootStack() {
         if (budget.dayKnown() && (!marked || budget.watermarkDay() > day)) day = budget.watermarkDay();
         if (marked || budget.dayKnown()) wallClock.setKnownDay(day);
     }
-    if (!ok) { safety.raiseFault(FaultReason::BootCheck, now); say("BOOT_FAULT storage_or_config"); }
+    if (!ok) {
+        // Never loosen limits against a schedule snapshot we could not inspect,
+        // or overwrite schedules using a partial configuration.
+        cfgStore.blockWrites();
+        schedStore.blockWrites();
+        safety.raiseFault(FaultReason::BootCheck, now);
+        say("BOOT_FAULT storage_or_config");
+    }
     char msg[64];
     snprintf(msg, sizeof msg, "CONFIG zones=%u devices=%u rev=%lu", static_cast<unsigned>(cfg.zoneCount()),
         static_cast<unsigned>(cfg.deviceCount()), static_cast<unsigned long>(cfg.revision()));

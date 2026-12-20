@@ -54,6 +54,7 @@ public:
     uint32_t skipped() const { return skipped_; } // due occurrences that could not be queued (dup/full/paused/locked)
 
     void onZoneCritical(const char*) override {}
+    bool beforeCommit() override;
     void onCommitted() override;
 private:
     ConfigManager& cfg_; TaskManager& tasks_; const WallClock& clock_;

@@ -7,13 +7,13 @@
 #include <vector>
 using namespace garden;
 struct Mem : BlobStore {
-    std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false, tornWrite = false; std::string failKey; // failKey: only writes to keys with this prefix fail
+    std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false, tornWrite = false; std::string tearKey, failKey; // failKey: only writes to keys with this prefix fail
     ReadResult read(const char* k, uint8_t* b, size_t cap, size_t& len) override {
         auto it = m.find(k); if (it == m.end()) return ReadResult::NotFound;
         if (it->second.size() > cap) return ReadResult::Error;
         memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return ReadResult::Ok; }
     bool write(const char* k, const uint8_t* b, size_t len) override { if (failWrite || (!failKey.empty() && std::string(k).compare(0, failKey.size(), failKey) == 0)) return false;
-        if (tornWrite) { m[k].assign(b, b + len / 2); return false; }
+        if (tornWrite || (!tearKey.empty() && std::string(k).compare(0, tearKey.size(), tearKey) == 0)) { m[k].assign(b, b + len / 2); return false; }
         m[k].assign(b, b + len); return true; }
 };
 struct Fake : Output { bool on[2] = {false, false}; int energize_ = 0;
@@ -37,11 +37,83 @@ static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
 int main() {
+    { Mem disk; char dev[kIdLen], zone[kIdLen];
+      { Boot b(disk);
+        assert(b.m.createDevice(DeviceInput{"V", 0, true}, dev) == Status::Ok);
+        assert(b.m.createZone(ZoneInput{"A", "", "", dev, true, 5, 30, 120, 3}, zone) == Status::Ok);
+        assert(b.m.deleteZone(zone, b.m.revision()) == Status::Ok);
+        assert(b.m.deleteDevice(dev, b.m.revision()) == Status::Ok); }
+      disk.m.erase("ids.a"); disk.m.erase("ids.b");
+      Boot b(disk);
+      assert(b.m.createDevice(DeviceInput{"V", 0, true}, dev) == Status::Ok && !strcmp(dev, "dev_002"));
+      assert(b.m.createZone(ZoneInput{"A", "", "", dev, true, 5, 30, 120, 3}, zone) == Status::Ok && !strcmp(zone, "zone_002"));
+      PASS("deleted device and zone IDs survive loss of the primary counters"); }
+    for (const char* cut : {"ids", "idfloor", "cfg"}) {
+        Mem disk; char dev[kIdLen];
+        { Boot b(disk);
+          assert(b.m.createDevice(DeviceInput{"V", 0, true}, dev) == Status::Ok);
+          disk.failKey = cut;
+          assert(b.m.createDevice(DeviceInput{"B", 1, true}, dev) != Status::Ok); }
+        disk.failKey.clear();
+        Boot b(disk);
+        assert(b.m.deviceCount() == 1);
+        assert(b.m.createDevice(DeviceInput{"B", 1, true}, dev) == Status::Ok);
+        assert(!strcmp(dev, !strcmp(cut, "ids") ? "dev_002" : "dev_003"));
+    }
+    PASS("cuts before each ID and config write preserve published IDs and skip durable reservations");
+    { Mem disk; char dev[kIdLen];
+      { Boot b(disk);
+        assert(b.m.createDevice(DeviceInput{"V", 0, true}, dev) == Status::Ok);
+        assert(b.m.deleteDevice(dev, b.m.revision()) == Status::Ok); }
+      disk.m.erase("ids.a"); disk.m.erase("idfloor.a");
+      Boot b(disk);
+      assert(b.m.createDevice(DeviceInput{"V", 0, true}, dev) == Status::IdExhausted);
+      PASS("restored empty config with no counter history refuses allocation"); }
+    { Mem disk; Boot b(disk); char dev[kIdLen], zone[kIdLen], schedule[kIdLen];
+      assert(b.m.createDevice(DeviceInput{"V", 0, true}, dev) == Status::Ok);
+      assert(b.m.createZone(ZoneInput{"A", "", "", dev, true, 5, 30, 120, 3}, zone) == Status::Ok);
+      b.cs.blockWrites(); b.ss.blockWrites();
+      const auto snapshot = disk.m;
+      assert(b.m.deleteZone(zone, b.m.revision()) == Status::StorageError);
+      assert(b.sc.add(ScheduleInput{zone, 0x7F, 360, 10, true}, schedule) == Status::StorageError);
+      assert(disk.m == snapshot);
+      PASS("failed boot blocks both config and schedule writes"); }
     Mem mem; char d[kIdLen], z[kIdLen], s1[kIdLen];
     { Boot b(mem);
       assert(b.m.createDevice(DeviceInput{"V1", 0, true}, d) == Status::Ok);
       assert(b.m.createZone(ZoneInput{"A", "", "", d, true, 10, 30, 120, 3}, z) == Status::Ok);
       assert(b.sc.add(ScheduleInput{z, 0x7F, 360, 10, true}, s1) == Status::Ok); }
+    for (const char* key : {"sched", "cfg"}) {
+        Mem disk = mem;
+        { Boot b(disk);
+          disk.failKey = "sched";
+          assert(b.m.updateZone(z, ZoneInput{"A", "", "", d, true, 5, 5, 120, 3}, b.m.revision()) == Status::Ok);
+          disk.failKey.clear();
+          disk.tearKey = key;
+          assert(b.m.updateZone(z, ZoneInput{"A", "", "", d, true, 5, 30, 120, 3}, b.m.revision()) == Status::StorageError); }
+        disk.tearKey.clear();
+        Boot b(disk);
+        assert(b.m.findZone(z)->maxSec == 5 && !b.sc.find(s1)->enabled);
+    }
+    PASS("torn repair or subsequent config write preserves the lower limit and disabled schedule");
+    for (int cut = 0; cut <= 2; ++cut) {
+        Mem disk = mem;
+        { Boot b(disk); DurableBudgetStore store(disk); DailyBudget budget(store);
+          budget.begin(); b.q.setBudget(&budget, &b.clk);
+          disk.failKey = cut == 0 ? "sched" : cut == 1 ? "bud" : "";
+          b.clk.set(0, 359, 100); b.sc.poll(0);
+          b.clk.set(0, 360, 100); b.sc.poll(1);
+          assert(b.f.energize_ == (cut == 2 ? 1 : 0)); }
+        disk.failKey.clear();
+        Boot b(disk); DurableBudgetStore store(disk); DailyBudget budget(store);
+        budget.begin(); b.q.setBudget(&budget, &b.clk);
+        assert(budget.totalSec() == (cut == 2 ? 10u : 0u));
+        uint32_t day;
+        assert(b.sc.markerDay(day) == (cut != 0));
+        b.clk.set(0, 360, 100);
+        assert(b.sc.poll(0) == 0 && !b.q.running() && !b.f.energize_);
+    }
+    PASS("cuts around occurrence and budget writes never replay a task or refund an interrupted run");
     { Boot b(mem); // reboot
       assert(b.sc.count() == 1 && b.sc.find(s1) && b.sc.find(s1)->minuteOfDay == 360);
       char s2[kIdLen]; assert(b.sc.add(ScheduleInput{z, 0x01, 400, 5, true}, s2) == Status::Ok && strcmp(s2, "sched_002") == 0);
@@ -128,9 +200,14 @@ int main() {
         assert(b.sc.add(ScheduleInput{za, 0x7F, 360, 20, true}, a) == Status::Ok);
         if (lost) m2.failKey = "sched";
         assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 15, 120, 3}, b.m.revision()) == Status::Ok && !b.sc.find(a)->enabled);
-        m2.failKey.clear();
+        if (lost) {
+            const auto rev = b.m.revision();
+            assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 30, 120, 3}, rev) == Status::StorageError);
+            assert(b.m.revision() == rev && !b.sc.find(a)->enabled);
+        }
         if (!lost) assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 30, 120, 3}, b.m.revision()) == Status::Ok); } // limit back up before the reboot
       { Boot b(m2); assert(b.sc.count() == 1 && !b.sc.find(a)->enabled);
+        m2.failKey.clear();
         assert(b.m.updateZone(za, ZoneInput{"A", "", "", d1, true, 5, 30, 120, 3}, b.m.revision()) == Status::Ok); }
       { Boot b(m2); assert(!b.sc.find(a)->enabled);                                                                // stays off until someone enables it
         b.clk.set(0, 359, 100); b.sc.poll(0); b.clk.set(0, 360, 100); assert(b.sc.poll(1) == 0 && b.f.energize_ == 0); } }

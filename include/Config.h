@@ -70,13 +70,15 @@ public:
     virtual bool save(const ConfigState& candidate) = 0;
 };
 
-// M3: lets the task queue / scheduler react to configuration edits. Both hooks are synchronous.
+// M3: lets the task queue / scheduler react to configuration edits. All hooks are synchronous.
 class ConfigObserver {
 public:
     virtual ~ConfigObserver() = default;
     // Called BEFORE commit when an edit is critical for this zone (queued/running tasks must be cancelled).
     // A failed commit never resumes cancelled work.
     virtual void onZoneCritical(const char* zoneId) = 0;
+    // Flush any pending dependent repairs before replacing their source config.
+    virtual bool beforeCommit() { return true; }
     // Called AFTER a successful commit (revalidate everything that references config).
     virtual void onCommitted() = 0;
 };

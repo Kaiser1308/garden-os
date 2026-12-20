@@ -74,12 +74,23 @@ bool RedundantRecord::save(const uint8_t* data, size_t len) {
     return true;
 }
 
+void DurableIdAllocator::begin() {
+    Counters primary{}, floor{};
+    const LoadResult a = obj_.load(primary), b = floor_.load(floor);
+    history_ = a == LoadResult::Ok || b == LoadResult::Ok;
+    ok_ = a != LoadResult::Corrupt && b != LoadResult::Corrupt;
+    for (int i = 0; i < 2; ++i)
+        c_.v[i] = primary.v[i] > floor.v[i] ? primary.v[i] : floor.v[i];
+}
+
 bool DurableIdAllocator::next(IdKind kind, uint32_t& out) {
     if (!ok_) return false;
     const int i = kind == IdKind::Device ? 0 : 1;
     if (c_.v[i] >= 999999u) return false;
     Counters n = c_; ++n.v[i];
-    if (!obj_.save(n)) return false;   // not durable => no ID handed out
+    // A cut between writes can skip a number. Neither record alone can lose a published ID.
+    if (!obj_.save(n) || !floor_.save(n)) return false;
+    history_ = true;
     c_ = n; out = n.v[i];
     return true;
 }

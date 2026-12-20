@@ -15,7 +15,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); đã benchmark `cryptobench 10000` = `1616 ms` trên ESP32-D0WD-V3 @ 160 MHz (2026-12-20, commit `6146c46`; lưu ý `IsolatedHasher` timeout 3000 ms nên > ~18 000 vòng sẽ vượt timeout ở 160 MHz). Chưa thử HTTP login qua Wi-Fi thật | không |
 | #6 HTTP + LAN | P1 | Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng. 2026-12-04: trang web tại `/`, tên `garden.local`, lệnh `net` in địa chỉ IP, task mạng 16 KB stack, kết nối im lặng quá 100 ms bị bỏ khi có yêu cầu khác chờ; tất cả chỉ build, chưa chạy trên board | #5 (benchmark) cho nghiệm thu |
 | #7 Automation CRUD + system API | P1 | Phần lớn xong (2026-12-04), host test: lịch tưới thêm/sửa/xoá/chạy ngay, đặt giờ, thông tin máy, chi tiết log. Còn: chưa có cài đặt hệ thống nào ghi được; chưa chạy trên board thật | board thật (chủ sở hữu) |
-| #8 Event log bền + phục hồi mất điện | P1 | Log chỉ RAM; tầng lưu A/B giảm 6.144 byte RAM tĩnh (xem kết quả 2026-12-20 bên dưới) | #1, #2 cho nghiệm thu thực địa |
+| #8 Event log bền + phục hồi mất điện | P1 | Đã kiểm lỗi ghi giữa bộ đếm, cấu hình, lịch và ngân sách trên host. Log vẫn ở RAM, chưa đo flash hay cắt điện thật. | #1, #2 cho nghiệm thu thực địa |
 | #9 Operator dashboard | P1 | Một phần (2026-12-04): trang web tiếng Việt nằm trong firmware (`web/index.html`), test bằng trình duyệt với lõi firmware trên máy tính. CHƯA mở từ board thật qua Wi-Fi | #5, #6, board thật |
 | #10 Admin dashboard | P2 | Một phần (2026-12-04): sửa khu vực, van, lịch tưới, đặt giờ trên web. Chưa có: trang chẩn đoán, quản lý tài khoản/Wi-Fi | #9 |
 | #11 Velxio MCP | P2 | Đã đánh giá (2026-12-02, nhánh feat/11-velxio-mcp, xếp chồng trên #4): MCP chỉ qua stdio trong container; import nhận sai board, không có công cụ chạy/serial/pin, compile ESP32 qua MCP không có (core thiếu); dựng được `garden.vlx` hiển thị ESP32+2 relay+2 LED; `node simulation/mcp/run.mjs` + 8 test offline. Chưa thử Codex/Cursor, chưa thêm nút/RTC, chưa kiểm điện. Xem docs/SIMULATION.md | #4 |
@@ -25,11 +25,11 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
 | #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Không mô phỏng được (không tạo được hàng đợi qua serial); chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
 | #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: chưa kiểm mất điện thật, chưa có API lịch | #7, #8 cho phần còn lại |
-| #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Đã sửa (2026-12-03), host test: lịch được lưu lại sau khi đổi zone; lúc boot, lịch của zone đã xoá bị bỏ và lịch vượt max bị tắt thay vì fault. Giới hạn: nếu mọi lần lưu lịch đều lỗi trong khi hạ rồi nâng lại max, lịch có thể bật lại sau reboot. Chưa thử mất điện thật | #7, #8 cho phần còn lại |
+| #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Lịch vượt giới hạn bị tắt. Nếu chưa ghi được lịch, lần sửa cấu hình tiếp theo phải ghi lại lịch thành công trước. Đã thử lỗi kéo dài qua reboot và ghi dở trên host. | #7, #8 cho phần còn lại |
 | #19 request_id gửi lại có thể tưới lần hai | P1 | Đã sửa (2026-12-03), host test: trả 409 `REQUEST_ALREADY_PROCESSED`. Chỉ nhớ 8 mã gần nhất, mất khi reboot (docs/API_SPEC.md) | không |
 | #20 Hai job crypto tranh chấp | P1 | Đã sửa (2026-12-03): `WorkerSlot` nhận job bằng atomic; host test nhiều thread. CHƯA chạy trên hai lõi ESP32 thật | board thật (chủ sở hữu) |
-| #21 Lỗi đọc NVS bị coi là bản ghi trống | P1 | Đã sửa (2026-12-03), host test: lỗi đọc = `Corrupt` (fault, khoá); cấu hình/lịch không đọc được thì không bị ghi đè. Nhánh lỗi của `NvsBlobStore` chưa từng chạy trên board/mô phỏng. Giới hạn: chưa có lệnh khôi phục khi bản ghi hỏng hẳn (phải xoá NVS qua USB); lõi Arduino tự xoá phân vùng NVS khi `nvs_flash_init` báo hết trang/khác phiên bản, sau đó firmware thấy bộ nhớ trống | #8 |
-| #22 Mất bộ đếm ID làm trùng ID | P2 | Đã sửa (2026-12-03), host test: bộ đếm được nâng quá mọi ID còn trong cấu hình. Giới hạn: ID của mục đã xoá có thể dùng lại nếu mất bộ đếm | không |
+| #21 Lỗi đọc NVS bị coi là bản ghi trống | P1 | Lỗi đọc khoá hệ thống. Chặn nhánh tự xoá khi Arduino khởi tạo NVS lỗi. Đã thử mã lỗi bằng stub host, chưa thử phân vùng hỏng trên board. | #8 |
+| #22 Mất bộ đếm ID làm trùng ID | P2 | Ghi hai bộ đếm A/B trước khi cấp ID. Nếu còn cấu hình nhưng mất cả hai bộ đếm, từ chối cấp ID. Xem giới hạn dữ liệu cũ bên dưới. | không |
 
 **Thứ tự đề xuất:** #15 → #3 → #4 (đang làm theo yêu cầu chủ sở hữu) → #1/#2 (P0 firmware) → #5/#6 hoàn thiện → #7/#8 → #9/#10 → #11/#12; #13/#14 song song khi chủ sở hữu cung cấp số đo.
 
@@ -345,3 +345,17 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 - Runner and circuit PASS, 35/35 with `node --test simulation/test/*.test.mjs`.
 - LED bench BLOCKED. No physical board access authorized.
 - Hydraulic BLOCKED. No physical testing authorized.
+
+## Lưu trữ khi mất điện (2026-12-20)
+
+- #18. Cấu hình hạ giới hạn vẫn có hiệu lực nếu ghi lịch thất bại. Khi khởi động, đối chiếu lại lịch với cấu hình trước khi cho phép chạy. Nếu chưa lưu được kết quả, thử ghi lại trước mỗi lần sửa cấu hình. Lỗi trả về `StorageError` và giữ revision. Khi khởi động lỗi, chặn ghi cả cấu hình lẫn lịch trong phiên đó.
+- #22. Giữ định dạng v1 của `ids`. Mỗi lần cấp ID ghi `ids`, rồi `idfloor`, rồi mới cho phép ghi cấu hình. Khi khởi động lấy số lớn nhất theo từng loại từ hai bản và các ID còn tồn tại. Có thể bỏ số nếu mất điện. Bản cũ có `ids` hợp lệ tạo bản phụ ở lần cấp ID tiếp theo. Không thể phát hiện mọi trường hợp cả hai bản cùng lùi về quá khứ hoặc bộ đếm đời cũ đã lùi trước nâng cấp.
+- #21. [Arduino-ESP32 3.3.12](https://github.com/espressif/arduino-esp32/blob/3.3.12/cores/esp32/esp32-hal-misc.c) xoá NVS trước setup khi hết trang hoặc phiên bản không khớp. Cờ linker `--wrap=nvs_flash_init` trả lỗi chung cho hai trường hợp này và giữ NVS đóng khi khởi tạo lỗi. Kiểm tra lại nhánh này khi nâng core. [littlefs](https://github.com/littlefs-project/littlefs/blob/master/DESIGN.md) dùng cặp metadata có revision để phục hồi. Ở đây giữ A/B hiện có và thứ tự ghi để bảo toàn dữ liệu cũ.
+- Phục hồi có chủ đích. Giữ đầu ra OFF, giữ khoá và báo chủ sở hữu. Không định dạng, không hạ phiên bản tuỳ tiện. Sau khi được phép, sao lưu toàn bộ phân vùng, bảo vệ thông tin đăng nhập và kiểm tra trên bản sao bằng đúng phiên bản. Chỉ khôi phục bộ dữ liệu nhất quán khi đã xác minh cả ngân sách, mốc lịch, khoá và ID cao nhất. Nếu không xác minh được, giữ khoá. Chưa có công cụ migration hay phục hồi tự động.
+- #8. Host mô phỏng lỗi ghi và dựng lại RAM. Chưa kiểm cắt điện thật hoặc mọi trường hợp mất đồng thời nhiều bản. Nhật ký 128 sự kiện vẫn ở RAM, cursor mất khi reboot. NVS mặc định 20 KiB dùng chung với dữ liệu an toàn. Chưa dành vùng log riêng hoặc đo thời gian chặn STOP khi ghi flash, nên chưa bật ghi log bền. Không đổi pin, dây, quyền mở khoá hay LED guard.
+
+- Host unit PASS — `sh tests/run.sh`, 224 ca trong 14 bộ. Runner và circuit PASS 35/35.
+- ESP32 build PASS — `pio run`, cả hai profile. RAM 78.864 B, flash 1.066.808 B.
+- Simulation PASS — `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh`, 15/15 trên esp32dev 160 MHz, mã nguồn đang sửa từ b17907f. SHA-256 firmware.factory.bin `39abbefd77a42ea83348fe5a1fbacdd6295a913690a25f6ead1bad515fdf5c48`. Kịch bản 07 kiểm NVS sẵn sàng sau hai lần reboot. Lỗi lưu chỉ được tiêm trên host.
+- LED bench BLOCKED — chưa được phép, không nạp firmware.
+- Hydraulic BLOCKED — chưa được phép, chỉ dùng LED.

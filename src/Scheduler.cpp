@@ -164,6 +164,12 @@ bool Scheduler::markerDay(uint32_t& out) const {
     return markerValid_;
 }
 
+// Keep the restrictive config durable until its schedule repairs survive reboot.
+bool Scheduler::beforeCommit() {
+    if (unsaved_) unsaved_ = !persist();
+    return !unsaved_;
+}
+
 // After any committed config change. Writes only when a schedule changed, or to retry a save that failed earlier.
 void Scheduler::onCommitted() {
     if (reconcile() || unsaved_) unsaved_ = !persist();
