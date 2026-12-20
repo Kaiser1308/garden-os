@@ -5,6 +5,9 @@ Read this file, README.md, docs/PRODUCT.md, docs/ARCHITECTURE.md, docs/DATA_MODE
 ## Current task
 Continue from the existing source, not a rewrite. M0–M6c are done at host + build + simulation level (see README "Trạng thái hiện tại" and docs/ROADMAP.md "Issue map"). Do **not** redo M2/M3 or the old "Next sprint M2" text. Pick the next issue not blocked by a dependency using the Issue map order (list issues with `gh issue list`), read its acceptance criteria, work on its own branch, add regression tests, and follow the PR checklist in docs/ROADMAP.md. First run `sh tests/run.sh` and `pio run`; report failures honestly. Report PASS/FAIL/BLOCKED per category, never claim hardware results that were not obtained. Ask the owner before any deployment to actual valves, flashing a board, or changes that require physical wiring. No GPIO upload without explicit owner permission.
 
+## Working guidelines
+- Với những tính năng chưa quen thuộc, đừng vội viết code từ đầu. Hãy tìm kiếm các dự án mã nguồn mở trên GitHub, so sánh những cách triển khai khác nhau rồi mới bắt đầu thực hiện.
+
 ## Non-negotiable invariants
 - This is LED-only firmware until physical safety acceptance; retain the compile-time guard. Do not remove it merely to enable production.
 - Boot/reset outputs OFF. Default prototype lock requires explicit unlock. No replay of tasks interrupted by power loss. STOP takes priority even if normal queue full.
