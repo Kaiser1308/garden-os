@@ -9,15 +9,17 @@ uint32_t crc32(const uint8_t* d, size_t n) {
 
 namespace {
 constexpr size_t kHdr = 4 + 2 + 2 + 4 + 4; // magic, version, len, generation, crc
+// Storage calls across all records are serialized by the firmware lock (or run during boot).
+using RecordImage = uint8_t[kHdr + kMaxRecordPayload];
+RecordImage imageA, imageB;
 void put32(uint8_t* p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
 uint32_t get32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24); }
 }
 
-RedundantRecord::Slot RedundantRecord::inspect(const char* key, uint8_t* out, size_t cap) {
+RedundantRecord::Slot RedundantRecord::inspect(const char* key, uint8_t* buf) {
     Slot s{false, false, false, 0, 0};
-    static uint8_t buf[kHdr + kMaxRecordPayload]; // shared scratch: single-context, non-reentrant (keeps task stack small)
     size_t n = 0;
-    const ReadResult r = store_.read(key, buf, sizeof buf, n);
+    const ReadResult r = store_.read(key, buf, sizeof(RecordImage), n);
     if (r == ReadResult::NotFound) return s;
     s.exists = true;
     if (r != ReadResult::Ok) { s.unreadable = true; return s; }
@@ -25,37 +27,39 @@ RedundantRecord::Slot RedundantRecord::inspect(const char* key, uint8_t* out, si
     const uint16_t ver = buf[4] | (buf[5] << 8), len = buf[6] | (buf[7] << 8);
     if (ver != kRecordVersion || len > kMaxRecordPayload || kHdr + len != n) return s;
     if (crc32(buf + kHdr, len) != get32(buf + 12)) return s;
-    if (len > cap) return s;
-    memcpy(out, buf + kHdr, len);
     s.valid = true; s.gen = get32(buf + 8); s.len = len;
     return s;
 }
 
 LoadResult RedundantRecord::load(uint8_t* out, size_t cap, size_t& len) {
-    static uint8_t tmp[kMaxRecordPayload], ta[kMaxRecordPayload];
-    const Slot a = inspect(keyA_, tmp, sizeof tmp);
-    memcpy(ta, tmp, sizeof tmp);
-    const Slot b = inspect(keyB_, tmp, sizeof tmp);
+    return scan(out, cap, len);
+}
+
+LoadResult RedundantRecord::scan(uint8_t* out, size_t cap, size_t& len) {
+    const Slot a = inspect(keyA_, imageA);
+    const Slot b = inspect(keyB_, imageB);
     scanned_ = true; newest_ = -1; gen_ = 0;
     bad_[0] = a.exists && !a.valid; bad_[1] = b.exists && !b.valid;
     if (!a.exists && !b.exists) return LoadResult::Empty;
     if (!a.valid && !b.valid) return LoadResult::Corrupt;
     const bool useA = a.valid && (!b.valid || a.gen >= b.gen);
-    const uint8_t* src = useA ? ta : tmp; const Slot& s = useA ? a : b;
+    const uint8_t* src = useA ? imageA : imageB; const Slot& s = useA ? a : b;
     if (s.len > cap) return LoadResult::Corrupt;
     newest_ = useA ? 0 : 1; gen_ = s.gen;              // known even when refused below: the next save replaces the bad copy
     if (a.unreadable || b.unreadable) return LoadResult::Corrupt; // the unreadable copy may be the newer one
-    memcpy(out, src, s.len); len = s.len;
+    if (out) memcpy(out, src + kHdr, s.len);
+    len = s.len;
     return LoadResult::Ok;
 }
 
 bool RedundantRecord::save(const uint8_t* data, size_t len) {
     if (len > kMaxRecordPayload) return false;
     if (!scanned_) { // learn the newest slot first so we never overwrite it
-        static uint8_t tmp[kMaxRecordPayload]; size_t n; load(tmp, sizeof tmp, n);
+        size_t n;
+        scan(nullptr, kMaxRecordPayload, n);
     }
     if (gen_ == UINT32_MAX) return false;
-    static uint8_t buf[kHdr + kMaxRecordPayload];
+    auto& buf = imageA;
     put32(buf, magic_); buf[4] = kRecordVersion; buf[5] = kRecordVersion >> 8; buf[6] = len; buf[7] = len >> 8;
     put32(buf + 8, gen_ + 1); put32(buf + 12, crc32(data, len));
     memcpy(buf + kHdr, data, len);

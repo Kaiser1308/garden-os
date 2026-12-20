@@ -47,3 +47,7 @@ steps:
       part-id: esp
       name: '25'
       value: 0
+  - write-serial: "reboot\n"
+  - wait-serial: 'REBOOTING'
+  - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'CONFIG zones=2 devices=2 rev=5'

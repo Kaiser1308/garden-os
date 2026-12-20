@@ -15,7 +15,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); đã benchmark `cryptobench 10000` = `1616 ms` trên ESP32-D0WD-V3 @ 160 MHz (2026-12-20, commit `6146c46`; lưu ý `IsolatedHasher` timeout 3000 ms nên > ~18 000 vòng sẽ vượt timeout ở 160 MHz). Chưa thử HTTP login qua Wi-Fi thật | không |
 | #6 HTTP + LAN | P1 | Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng. 2026-12-04: trang web tại `/`, tên `garden.local`, lệnh `net` in địa chỉ IP, task mạng 16 KB stack, kết nối im lặng quá 100 ms bị bỏ khi có yêu cầu khác chờ; tất cả chỉ build, chưa chạy trên board | #5 (benchmark) cho nghiệm thu |
 | #7 Automation CRUD + system API | P1 | Phần lớn xong (2026-12-04), host test: lịch tưới thêm/sửa/xoá/chạy ngay, đặt giờ, thông tin máy, chi tiết log. Còn: chưa có cài đặt hệ thống nào ghi được; chưa chạy trên board thật | board thật (chủ sở hữu) |
-| #8 Event log bền + phục hồi mất điện | P1 | Chưa làm: log chỉ RAM | #1, #2 cho nghiệm thu thực địa |
+| #8 Event log bền + phục hồi mất điện | P1 | Log chỉ RAM; tầng lưu A/B giảm 6.144 byte RAM tĩnh (xem kết quả 2026-12-20 bên dưới) | #1, #2 cho nghiệm thu thực địa |
 | #9 Operator dashboard | P1 | Một phần (2026-12-04): trang web tiếng Việt nằm trong firmware (`web/index.html`), test bằng trình duyệt với lõi firmware trên máy tính. CHƯA mở từ board thật qua Wi-Fi | #5, #6, board thật |
 | #10 Admin dashboard | P2 | Một phần (2026-12-04): sửa khu vực, van, lịch tưới, đặt giờ trên web. Chưa có: trang chẩn đoán, quản lý tài khoản/Wi-Fi | #9 |
 | #11 Velxio MCP | P2 | Đã đánh giá (2026-12-02, nhánh feat/11-velxio-mcp, xếp chồng trên #4): MCP chỉ qua stdio trong container; import nhận sai board, không có công cụ chạy/serial/pin, compile ESP32 qua MCP không có (core thiếu); dựng được `garden.vlx` hiển thị ESP32+2 relay+2 LED; `node simulation/mcp/run.mjs` + 8 test offline. Chưa thử Codex/Cursor, chưa thêm nút/RTC, chưa kiểm điện. Xem docs/SIMULATION.md | #4 |
@@ -316,3 +316,18 @@ Separate result lines:
 - **Simulation (Velxio, PlatformIO `esp32dev` 160 MHz artifact):** `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh` (from stopped container) — **PASS 15/15** (`dirty=false`, 4 MB flash SHA-256 `394aa411f1f3168d3014c21125e602fd42351e397ff3b524eb5594b520259b55`, `firmware.factory.bin` SHA-256 `78f459092aa6c89a1475354f6a55a766031b063d5ab145ab133e446f596b3090`). Wi-Fi/HTTP not simulated.
 - **On-device bare-board serial smoke test (owner-authorized, LED-only):** `/dev/ttyUSB0`, `ESP32-D0WD-V3 (rev v3.1)`, 160 MHz — **PASS**: boot `LOCKED outputs=OFF`, `WDT init=259 reconf=0 add=0 subscribed=1 armed=1` (no `task not found` error), GPIO34 fail-closed `stop=1 latched=1`, `STACK_FREE_MIN 12688`, `CRYPTO selftest=PASS rng_source=READY rng=OK health=OK`, `cryptobench 10000` = `1616 ms`, NVS config persisted across `reboot`.
 - **Wired LED bench (STOP switch + latency) / Wi-Fi+HTTP on board / hydraulic:** NOT performed.
+
+## Storage RAM measurement (2026-12-20)
+
+The baseline was master `aab1dc1`, including the prior source audit. Build both revisions with `pio run` and compare the esp32dev linker totals. Static RAM fell from 90,904 to 84,760 bytes (6,144 bytes freed). Application flash fell from 1,066,340 to 1,066,292 bytes. The A/B reader now reads directly into two record images and copies only the selected payload. A cold save scans the same images and reuses one to assemble the write. Both slots still undergo length and CRC validation. All storage calls must continue to be serialized.
+
+The loop checks STOP before its final task tick. RTC reads already have a 20 ms transaction timeout and periodic retry. NVS writes can still hold the shared firmware lock; actual STOP latency during flash work needs a wired bench. The 29,176-byte embedded page polls status every two seconds while visible and reloads lists on revision changes. The network task serves one client at a time. Real LAN timings, heap high-water use and flash latency require device measurements.
+
+Implementation references compared: [Arduino-ESP32 Preferences](https://github.com/espressif/arduino-esp32/blob/master/libraries/Preferences/src/Preferences.cpp) reads an NVS blob into caller storage; [littlefs configuration](https://github.com/littlefs-project/littlefs/blob/master/lfs.h) allows preallocated read/program buffers.
+
+- Host unit PASS, 216 cases across 13 suites (baseline 215).
+- ESP32 160 MHz build PASS.
+- ESP32 240 MHz diagnostic build PASS.
+- Velxio 160 MHz simulation PASS, 15/15 including the repeated reboot in scenario 07. Runner/circuit unit tests PASS, 35/35.
+- LED bench and board serial BLOCKED. USB identified one CP2102; physical wiring was unknown. No upload or reset.
+- Hydraulic BLOCKED. No actuator testing authorized.

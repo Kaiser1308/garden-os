@@ -48,7 +48,8 @@ private:
     uint32_t gen_ = 0; int newest_ = -1; bool scanned_ = false; // newest_: 0=A, 1=B
     bool bad_[2] = {false, false};
     struct Slot { bool exists, valid, unreadable; uint32_t gen; size_t len; };
-    Slot inspect(const char* key, uint8_t* out, size_t cap);
+    Slot inspect(const char* key, uint8_t* image);
+    LoadResult scan(uint8_t* out, size_t cap, size_t& len);
 };
 
 template <class T> class DurableObject {

@@ -23,6 +23,27 @@ static int count = 0;
 
 int main() {
     { assert(crc32(reinterpret_cast<const uint8_t*>("123456789"), 9) == 0xCBF43926u); PASS("crc32 known vector"); }
+    {
+        Mem store;
+        std::vector<uint8_t> payload(kMaxRecordPayload), output(kMaxRecordPayload);
+        for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>(i);
+        RedundantRecord writer(store, "max", 1);
+        assert(writer.save(payload.data(), payload.size()));
+        for (int generation = 2; generation <= 3; ++generation) {
+            payload.back()++;
+            RedundantRecord coldWriter(store, "max", 1);
+            assert(coldWriter.save(payload.data(), payload.size()));
+            RedundantRecord reader(store, "max", 1);
+            size_t len = 0;
+            assert(reader.load(output.data(), output.size(), len) == LoadResult::Ok);
+            assert(len == payload.size() && output == payload);
+            uint8_t sentinel = 42;
+            len = 99;
+            assert(reader.load(&sentinel, 1, len) == LoadResult::Corrupt);
+            assert(sentinel == 42 && len == 99);
+        }
+        PASS("cold saves preserve full-size alternating payloads; short reads leave caller untouched");
+    }
     { Mem s; DurableObject<uint32_t> o(s, "t", 1); uint32_t v = 0;
       assert(o.load(v) == LoadResult::Empty);
       assert(o.save(7u) && o.save(8u) && o.save(9u));
