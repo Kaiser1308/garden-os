@@ -91,8 +91,23 @@ int main() {
       assert(g.commit(ws) == Status::InvalidPayload);                                                   // wiped after success
       for (auto& kv : blob.m) { kv.second[kv.second.size() - 3] ^= 0x5A; }
       WifiConfig d; assert(ws.load(d) != LoadResult::Ok);
-      assert(!provisioned(true, 0, true) && !provisioned(false, 1, true) && !provisioned(true, 1, false) && provisioned(true, 1, true));
-      PASS("Wi-Fi staging: validated, needs both parts, wiped after commit, durable; server needs Wi-Fi + account + crypto"); }
+      Env a;
+      assert(!provisioned(true, a.auth, true));
+      assert(a.auth.addUser("op", "another-pass", Role::Operator) == Status::Ok);
+      Env b; b.blob.m = a.blob.m; AuthState snapshot;
+      assert(b.as.load(snapshot) == LoadResult::Ok && b.auth.restore(snapshot) == Status::Ok);
+      assert(!provisioned(true, b.auth, true));
+      assert(b.auth.addUser("op2", "another-pass", Role::Operator) == Status::Ok);
+      assert(b.auth.addUser("op3", "another-pass", Role::Operator) == Status::Ok);
+      assert(b.auth.addUser("op4", "another-pass", Role::Operator) == Status::LimitReached);
+      b.blob.failWrite = true;
+      assert(b.auth.addUser("owner", "another-pass", Role::Admin) == Status::StorageError);
+      assert(!provisioned(true, b.auth, true));
+      b.blob.failWrite = false;
+      assert(b.auth.addUser("owner", "another-pass", Role::Admin) == Status::Ok);
+      assert(!provisioned(false, b.auth, true) && !provisioned(true, b.auth, false) && provisioned(true, b.auth, true));
+      PASS("operator-only restore keeps LAN off and reserves the last slot for a durable admin");
+      PASS("Wi-Fi staging: validated, needs both parts, wiped after commit, durable; server needs Wi-Fi + admin + crypto"); }
     { Env x; std::string raw = "POST /api/v1/auth/login HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: "; std::string body = loginBody("ghost", "whatever-pw");
       raw += std::to_string(body.size()) + "\r\n\r\n" + body; x.ex.begin(1000); assert(x.ex.feed((const uint8_t*)raw.data(), raw.size(), 1000));
       assert(strncmp(x.ex.response(), "HTTP/1.1 401", 12) == 0 && x.lk.depth == 0 && x.hh.calls == 1);

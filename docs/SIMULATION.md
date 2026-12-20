@@ -139,7 +139,7 @@ Nguồn sự thật cho GPIO là `channelGpio()` trong `src/Config.cpp` và `pin
 | 07_config_persists_across_reboot | cấu hình NVS (2 khu, revision 5) còn nguyên sau `reboot`, không tạo lại; vẫn boot LOCKED |
 | 09_crypto_selftest | mbedTLS PBKDF2 known-answer self-test (3 vectors) passes on the worker task; boot stays LOCKED. The RNG line in the log is an emulator value, not evidence of entropy |
 | 10_crypto_does_not_block_stop | PBKDF2 benchmark runs off the loop: STOP answers and closes the valve while it computes |
-| 11_provisioning_serial | USB-serial provisioning (Wi-Fi staging, admin account via worker PBKDF2) persists across reboot, is refused while unlocked, rejects bad input; the network task starts (state=connecting). Wi-Fi/HTTP themselves are not simulated |
+| 11_provisioning_serial | USB-serial provisioning (Wi-Fi staging, operator-only reboot keeps LAN off, then admin via worker PBKDF2) persists across reboot, is refused while unlocked, rejects bad input; the network task starts (state=connecting). Wi-Fi/HTTP themselves are not simulated |
 | 08_fault_lock_persists | `fault` ghi khóa lỗi bền; sau `reboot` `unlock` bị từ chối (SAFETY_FAULT) cho tới khi `clearfault` rồi `unlock` |
 | 12_physical_stop | mở contact GPIO34 khi đang tưới: chân 25/26 = 0, `unlock` = STOP_ACTIVE, đóng lại vẫn STOP_ACTIVE, `rearm` rồi `unlock` OK, không tự chạy lại |
 | 13_stop_held_at_boot | boot với GPIO34 LOW (contact mở/đứt dây): fail-closed, `unlock` = STOP_ACTIVE, `stop=1 latched=1`, chân 25/26 = 0 |

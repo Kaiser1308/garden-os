@@ -60,3 +60,7 @@ Transport-independent `ApiService::handle(request, now, response)`; the HTTP ser
 - `/system/status` also has `time` (null when the clock is not valid), `clock_valid`, `schedule_revision`; a running task has `remaining_sec` (commanded time, not water flow). `/system/info` is admin only. `/system/time` takes `{"time":"YYYY-MM-DD HH:MM:SS"}` (UTC+7).
 - Log events use names (`type`, `status`, `reason`), `/logs/:id` takes the event `seq`; `zone_id` is present only while the task is among the last 16.
 - `GET /` returns the web page without login (no data in it). There is no API call to rearm after a physical STOP (release it, then power-cycle or use serial `rearm`) or to clear a fault (serial only).
+
+### Retry boundary tested over loopback
+
+Both start routes share the same eight accepted request IDs. A dispatch failure (including a failed budget reservation) can produce HTTP 202 with task status `failed`. A retry returns that terminal task, or 409 `REQUEST_ALREADY_PROCESSED` after history eviction. A torn automation DELETE returns 500 `STORAGE_ERROR`, retains the schedule and revision, and leaves its interrupted run cancelled. Sessions and request IDs are volatile. After a reboot, obtain a new session and status, discard outstanding commands and require fresh user intent. The server can accept a reused ID after unlock on the new boot.

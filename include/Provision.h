@@ -42,6 +42,6 @@ private:
     WifiConfig c_ = {}; bool haveSsid_ = false, havePass_ = false;
 };
 
-// The network server may start only when Wi-Fi settings AND at least one account exist AND crypto works.
-inline bool provisioned(bool wifiOk, size_t users, bool cryptoOk) { return wifiOk && users > 0 && cryptoOk; }
+// The network server may start only when Wi-Fi settings AND an administrator exist AND crypto works.
+inline bool provisioned(bool wifiOk, const AuthService& auth, bool cryptoOk) { return wifiOk && auth.hasAdmin() && cryptoOk; }
 }

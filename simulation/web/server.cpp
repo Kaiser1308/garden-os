@@ -16,6 +16,9 @@
 #include <time.h>
 #include <unistd.h>
 using namespace garden;
+#ifdef SOCKET_TEST
+#include "socket_fixture.h"
+#endif
 
 static uint32_t nowMs() { static const auto t0 = std::chrono::steady_clock::now(); return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); }
 struct Valves : Output {
@@ -26,12 +29,22 @@ struct Valves : Output {
 };
 struct CfgStore : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct Lock : LockStore { bool v = false; LoadResult load(bool& l) override { l = v; return LoadResult::Ok; } bool save(bool l) override { v = l; return true; } };
-struct Bud : BudgetStore { LoadResult load(BudgetRecord&) override { return LoadResult::Empty; } bool save(const BudgetRecord&) override { return true; } };
+struct Bud : BudgetStore { LoadResult load(BudgetRecord&) override { return LoadResult::Empty; } bool save(const BudgetRecord&) override {
+#ifdef SOCKET_TEST
+    return access("fail-budget", F_OK) != 0;
+#else
+    return true;
+#endif
+} };
 struct Stop : StopInput { bool asserted() override { return false; } };
 struct Wdt : HardwareWatchdog { bool armed() override { return true; } bool feed() override { return true; } };
 struct Rtc : RtcDevice { // this computer's clock plus whatever the web page set
     int64_t offset = 0;
-    bool read(RtcReading& o) override { o.utc = time(nullptr) + offset; o.stopped = false; return true; }
+    bool read(RtcReading& o) override { o.utc = time(nullptr) + offset;
+#ifdef SOCKET_TEST
+        o.utc = 1767225600; // fixed local morning, away from the midnight guard
+#endif
+        o.stopped = false; return true; }
     bool write(int64_t utc) override { offset = utc - time(nullptr); return true; }
 };
 struct Hash : PasswordHasher { CryptoResult hash(const uint8_t salt[16], uint32_t it, const char* pw, uint8_t out[32]) override {
@@ -69,10 +82,20 @@ int main(int argc, char** argv) {
     must(cfg.createZone(ZoneInput{"Vườn rau", "", "", d[1], true, 20, 60, 600, 2}, z) == Status::Ok, "zone 2");
     must(auth.addUser("admin", "vuon-demo", Role::Admin) == Status::Ok && auth.addUser("bame", "vuon-demo", Role::Operator) == Status::Ok, "users");
 
+#ifdef SOCKET_TEST
+    ScheduleFiles files;
+    DurableScheduleStorage storage(files);
+    sched.setStorage(&storage);
+    ScheduleState state;
+    const auto result = storage.load(state);
+    must(result == LoadResult::Empty || (result == LoadResult::Ok && sched.restore(state) == Status::Ok), "restore");
+#endif
     const int ls = socket(AF_INET, SOCK_STREAM, 0); const int one = 1; setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(static_cast<uint16_t>(portNo)); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     must(bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && listen(ls, 16) == 0, "listen (port in use?)");
-    std::cout << "http://127.0.0.1:" << portNo << "  (admin / vuon-demo, bame / vuon-demo)  simulated valves, nothing is saved after exit" << std::endl;
+    socklen_t len = sizeof a;
+    must(getsockname(ls, reinterpret_cast<sockaddr*>(&a), &len) == 0, "getsockname");
+    std::cout << "http://127.0.0.1:" << ntohs(a.sin_port) << "  (admin / vuon-demo, bame / vuon-demo)  simulated valves, nothing is saved after exit" << std::endl;
     static HttpExchange ex(gateway); std::string html;
     for (;;) { // one connection at a time, like the board
         pass();
@@ -89,7 +112,16 @@ int main(int argc, char** argv) {
         }
         if (ex.ready()) {
             std::string r(ex.response(), ex.responseLen()); r.append(ex.tail(), ex.tailLen());
-            for (size_t i = 0; i < r.size();) { const ssize_t n = write(c, r.data() + i, r.size() - i); if (n <= 0) break; i += static_cast<size_t>(n); }
+            const uint32_t started = nowMs();
+            for (size_t i = 0; i < r.size() && nowMs() - started < 3000;) {
+                pass(); // a stalled reader must not suspend deadlines
+                pollfd writable{c, POLLOUT, 0};
+                if (::poll(&writable, 1, 10) <= 0) continue;
+                const ssize_t n = send(c, r.data() + i, r.size() - i, MSG_DONTWAIT);
+                if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
+                if (n <= 0) break;
+                i += static_cast<size_t>(n);
+            }
         }
         close(c);
     }

@@ -67,6 +67,7 @@ public:
     void logout(const char* token);
     // Role::None when unknown/expired. Refreshes the idle timer.
     Role check(const char* token, uint32_t now);
+    bool hasAdmin() const;
     size_t userCount() const { return userCount_; }
 private:
     typedef AuthUser User;

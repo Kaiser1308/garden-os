@@ -22,6 +22,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ libssl-dev
       - name: Host unit tests (ASan+UBSan)
         run: sh tests/run.sh
+      - name: Loopback HTTP integration
+        run: sh tests/socket.sh
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Simulation runner self-test (fake emulator, negative tests)

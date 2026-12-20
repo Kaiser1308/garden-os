@@ -21,6 +21,12 @@ bool ctEqual(const uint8_t* a, const uint8_t* b, size_t n) { uint8_t d = 0; for 
 bool ctEqualStr(const char* a, const char* b, size_t n) { return ctEqual(reinterpret_cast<const uint8_t*>(a), reinterpret_cast<const uint8_t*>(b), n); }
 }
 
+bool AuthService::hasAdmin() const {
+    for (size_t i = 0; i < userCount_; ++i)
+        if (users_[i].role == static_cast<uint8_t>(Role::Admin)) return true;
+    return false;
+}
+
 bool AuthService::persist() {
     if (!store_) return true;
     static AuthState s; memset(&s, 0, sizeof s); s.count = static_cast<uint32_t>(userCount_);
@@ -31,7 +37,7 @@ bool AuthService::persist() {
 Status AuthService::addUserPrepare(const char* name, const char* password, Role role, uint8_t (&salt)[16], uint32_t& iterations) {
     if (!validUserName(name) || !validPassword(password) || role == Role::None) return Status::InvalidPayload;
     for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
-    if (userCount_ >= kMaxUsers) return Status::LimitReached;
+    if (userCount_ >= kMaxUsers || (userCount_ == kMaxUsers - 1 && role != Role::Admin && !hasAdmin())) return Status::LimitReached;
     if (!rng_.fill(salt, 16)) return Status::StorageError;
     iterations = iterations_;
     return Status::Ok;
@@ -40,7 +46,7 @@ Status AuthService::addUserPrepare(const char* name, const char* password, Role 
 Status AuthService::addUserFinish(const char* name, Role role, const uint8_t (&salt)[16], uint32_t iterations, const uint8_t (&hash)[32]) {
     if (!validUserName(name) || role == Role::None || iterations < kPbkdf2MinIterations || iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
     for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
-    if (userCount_ >= kMaxUsers) return Status::LimitReached;
+    if (userCount_ >= kMaxUsers || (userCount_ == kMaxUsers - 1 && role != Role::Admin && !hasAdmin())) return Status::LimitReached;
     User& u = users_[userCount_];
     memset(&u, 0, sizeof u);
     strcpy(u.name, name); u.role = static_cast<uint8_t>(role); u.version = 1; u.iterations = iterations;

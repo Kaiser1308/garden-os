@@ -292,7 +292,7 @@ void command(const char* cmd) {
     if (!strcmp(cmd,"net")) {
         const NetState ns = net.state();
         const uint32_t ip = net.ip();
-        char nm[128]; snprintf(nm, sizeof nm, "NET provisioned=%d wifi=%d users=%u state=%s served=%u ip=%u.%u.%u.%u", provisioned(wifiOk, auth.userCount(), crypto.beginOk()) ? 1 : 0, wifiOk ? 1 : 0, static_cast<unsigned>(auth.userCount()),
+        char nm[128]; snprintf(nm, sizeof nm, "NET provisioned=%d wifi=%d users=%u state=%s served=%u ip=%u.%u.%u.%u", provisioned(wifiOk, auth, crypto.beginOk()) ? 1 : 0, wifiOk ? 1 : 0, static_cast<unsigned>(auth.userCount()),
             ns == NetState::Off ? "off" : ns == NetState::Connecting ? "connecting" : ns == NetState::Listening ? "listening" : "failed", static_cast<unsigned>(net.served()),
             static_cast<unsigned>(ip & 255), static_cast<unsigned>(ip >> 8 & 255), static_cast<unsigned>(ip >> 16 & 255), static_cast<unsigned>(ip >> 24));
         say(nm); return;
@@ -380,7 +380,7 @@ void setup() {
     memset(&as, 0, sizeof as);
     static WifiConfig wc;
     wifiOk = wifiNvs.begin() && wifiStore.load(wc) == LoadResult::Ok;
-    if (provisioned(wifiOk, auth.userCount(), cryptoOk) && net.begin(wc, gateway, crypto.entropy())) say("NET starting (station, HTTP :80, trusted LAN only)");
+    if (provisioned(wifiOk, auth, cryptoOk) && net.begin(wc, gateway, crypto.entropy())) say("NET starting (station, HTTP :80, trusted LAN only)");
     else say("NET off (not provisioned)");
     memset(&wc, 0, sizeof wc);
 }
