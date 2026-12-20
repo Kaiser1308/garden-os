@@ -172,3 +172,5 @@ Breadboard từng lỗ, mạch Velxio tương ứng và danh sách lỗi đấu 
 - Phát hiện nhờ mô phỏng: tràn stack của loop task khi tạo cấu hình lần đầu (nay `SET_LOOP_TASK_STACK_SIZE(16 KB)`, còn trống tối thiểu ~10.8 KB trong mô phỏng; lệnh `stack` in giá trị này, phải đo lại trên phần cứng).
 - Velxio là dự án bên thứ ba (AGPLv3, giấy phép thương mại riêng cho SaaS/đóng); chỉ dùng cục bộ cho kiểm thử. Ảnh được **ghim theo digest** trong `simulation/run.sh` (cập nhật có chủ đích, chạy lại toàn bộ kịch bản rồi ghi digest mới ở đây).
 - Kịch bản dùng `expect-pin` trên ESP32 (chân 25/26), không đọc trực tiếp LED; LED/relay là kiểm tra trực quan.
+
+Trong kịch bản STOP, đặt `forbid-rises: on` ngay trước thao tác nhấn STOP hoặc gửi lệnh dừng. Kể từ đó mỗi sự kiện GPIO25/26 chuyển sang HIGH làm kịch bản thất bại, kể cả khi đã trở về LOW trước bước kiểm tra tiếp theo. Chỉ dùng `forbid-rises: off` khi kịch bản sắp yêu cầu một lần chạy hợp lệ mới. Kịch bản 05, 10, 12 kiểm đường serial, STOP khi đang hash và tiếp điểm GPIO34.
