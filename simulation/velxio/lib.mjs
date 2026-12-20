@@ -43,6 +43,7 @@ export class PinMonitor {
     this.pulses = [];               // completed HIGH intervals on guarded pins {pin, start, end, ms}
     this.violations = [];           // {t, kind, detail}
     this.stopLatencies = [];        // {t, command, pin, ms}
+    this.forbidRises = false;
     this._riseAt = new Map(); this._lastCommandAt = null; this._pendingStops = [];
   }
   state(pin) { return this.states.has(pin) ? this.states.get(pin) : 'UNKNOWN'; }
@@ -57,6 +58,7 @@ export class PinMonitor {
     if (!this.guarded.has(pin)) return;
     if (state === 1 && prev !== 1) {
       this._riseAt.set(pin, t);
+      if (this.forbidRises) this.violations.push({ t, kind: 'forbidden-rising-edge', detail: 'GPIO' + pin + ' went HIGH during a no-rise interval' });
       if (this._lastCommandAt === null || t - this._lastCommandAt > this.edgeWindowMs) this.violations.push({ t, kind: 'unexpected-rising-edge', detail: 'GPIO' + pin + ' went HIGH with no serial command in the previous ' + this.edgeWindowMs + ' ms' });
       for (const group of this.exclusive) if (group.includes(pin)) {
         const high = group.filter((p) => this.states.get(p) === 1);
@@ -123,6 +125,9 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
         const dl = now() + o.stepTimeoutMs; let at;
         while ((at = serial.indexOf(s.arg, cursor)) < 0) { check(); if (now() > dl) throw new Error('step ' + (i + 1) + ': timeout waiting for serial "' + s.arg + '"'); await sleep(20); }
         cursor = at + s.arg.length;
+      } else if (s.op === 'forbid-rises') {
+        if (!['on', 'off'].includes(s.arg)) throw new Error('forbid-rises expects on or off');
+        mon.forbidRises = s.arg === 'on';
       } else if (s.op === 'write-serial') {
         mon.command(s.arg, rel());
         link.send({ type: 'esp32_serial_input', data: { bytes: [...new TextEncoder().encode(s.arg)], uart: 0 } });

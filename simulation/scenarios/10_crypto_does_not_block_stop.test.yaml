@@ -16,6 +16,7 @@ steps:
       value: 1
   - write-serial: "cryptobench 20000\n"
   - wait-serial: 'CRYPTO_BENCH started'
+  - forbid-rises: on
   - write-serial: "stop\n"
   - wait-serial: 'OK stopped'
   - delay: 100ms

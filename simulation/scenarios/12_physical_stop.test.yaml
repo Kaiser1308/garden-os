@@ -15,6 +15,7 @@ steps:
       name: '25'
       value: 1
   # contact opens (broken wire / pressed STOP): GPIO34 goes LOW
+  - forbid-rises: on
   - set-pin:
       part-id: esp
       name: '34'

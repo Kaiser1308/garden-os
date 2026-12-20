@@ -211,3 +211,15 @@ test('NEGATIVE: attach-rtc after boot, or with an unknown part, fails the scenar
     assert.equal(r.status, 'FAIL'); assert.match(r.reason, /attach-rtc/);
   }
 });
+
+test('no-rise interval catches a brief pulse even within the STOP command window', async () => {
+  for (const pin of [25, 26]) {
+    const steps = [{ op: 'forbid-rises', arg: 'on' }, { op: 'write-serial', arg: 'stop\n' }, pinStep(pin, 0)];
+    const result = await run(steps, ({ msg, h }) => {
+      if (msg.type === 'start_esp32') gpio(h, pin, 0);
+      if (msg.type === 'esp32_serial_input') { gpio(h, pin, 1); gpio(h, pin, 0); }
+    });
+    assert.equal(result.status, 'FAIL');
+    assert.match(result.reason, /forbidden-rising-edge/);
+  }
+});

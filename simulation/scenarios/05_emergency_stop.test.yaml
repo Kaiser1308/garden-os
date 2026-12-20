@@ -14,6 +14,7 @@ steps:
       part-id: esp
       name: '25'
       value: 1
+  - forbid-rises: on
   - write-serial: "stop\n"
   - wait-serial: 'OK stopped'
   - expect-pin:
@@ -24,6 +25,7 @@ steps:
       part-id: esp
       name: '26'
       value: 0
+  - forbid-rises: off
   - write-serial: "b 30\n"
   - wait-serial: 'OK'
   - delay: 300ms
@@ -31,6 +33,7 @@ steps:
       part-id: esp
       name: '26'
       value: 1
+  - forbid-rises: on
   - write-serial: "!\n"
   - wait-serial: 'LOCKED'
   - delay: 100ms

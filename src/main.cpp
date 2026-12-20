@@ -46,7 +46,18 @@ IrrigationEngine engine(output);
 // STOP never auto-resumes (release -> rearm -> unlock). The clock is a DS3231 set over USB; without a valid time schedules
 // never fire and every start is refused, except manual starts after "bench on" (LED bench only, lost at reboot: remove it
 // together with the LED-only guard). The hardware task watchdog IS armed: a hung loop resets the chip, which boots LOCKED with outputs OFF.
-class GpioStopSampler : public StopSampler { public: bool healthy() override { return gpio_get_level(GPIO_NUM_34) == 1; } };
+class GpioStopSampler : public StopSampler {
+public:
+    void begin() {
+        gpio_config_t config{};
+        config.pin_bit_mask = 1ULL << GPIO_NUM_34;
+        config.mode = GPIO_MODE_INPUT; // GPIO34 uses the external pull-down
+        ready_ = gpio_config(&config) == ESP_OK;
+    }
+    bool healthy() override { return ready_ && gpio_get_level(GPIO_NUM_34) == 1; }
+private:
+    bool ready_ = false;
+};
 uint32_t nowMs() { return millis(); }
 class TaskWatchdog : public HardwareWatchdog {
 public:
@@ -347,7 +358,7 @@ void pollSerial() {
 }
 }
 void setup() {
-    gpio_set_direction(GPIO_NUM_34, GPIO_MODE_INPUT); // input-only pad, external pull-down; configured before safety.begin(): the first sample decides the initial STOP state
+    stopSampler.begin();
     output.begin(); engine.begin();
     Serial.setTxBufferSize(512); // enough headroom for boot diagnostics so say() stays non-blocking without dropping WDT line
     Serial.begin(115200);
