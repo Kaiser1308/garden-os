@@ -211,3 +211,15 @@ test('NEGATIVE: attach-rtc after boot, or with an unknown part, fails the scenar
     assert.equal(r.status, 'FAIL'); assert.match(r.reason, /attach-rtc/);
   }
 });
+
+test('a transient queued pulse after STOP fails even within the normal command window', () => {
+  const m = new PinMonitor();
+  m.command('stop\n', 10);
+  m.command('status\n', 11);
+  m.change(26, 1, 12);
+  m.change(26, 0, 13);
+  assert.equal(m.violations[0].kind, 'rise-after-stop');
+  m.command('b 5\n', 14);
+  m.change(26, 1, 15);
+  assert.equal(m.violations.length, 1);
+});

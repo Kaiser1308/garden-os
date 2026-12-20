@@ -18,6 +18,9 @@ steps:
       value: 1
   - write-serial: "stop\n"
   - wait-serial: 'OK stopped'
+  - write-serial: "stop\n"
+  - wait-serial: 'OK stopped'
+  - delay: 200ms
   - expect-pin:
       part-id: esp
       name: '25'

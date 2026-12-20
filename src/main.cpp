@@ -10,6 +10,7 @@
 #include "Esp32Rtc.h"
 #include "Provision.h"
 #include "StopCutoff.h"
+#include "SerialInbox.h"
 #if !defined(GARDEN_LED_PROTOTYPE) || GARDEN_LED_PROTOTYPE != 1
 #error This firmware is a bench-only LED prototype. Relay deployment is not supported.
 #endif
@@ -54,7 +55,7 @@ private:
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
 };
 GpioStopSampler stopSampler;
-StopCutoff<PinMutex> output(leds, stopSampler);
+StopCutoff<PinMutex> output(leds, stopSampler, []() -> uint32_t { return millis(); });
 IrrigationEngine engine(output);
 
 void monitorStop(void*) {
@@ -96,9 +97,16 @@ DebouncedStop stopInput(output, nowMs);
 TaskWatchdog watchdog;
 EventLog events;
 SafetySupervisor safety(engine, tasks, lockStore, stopInput, watchdog, &budget);
-char line[160]; // longest command: user_add <name> <role> <64-char password>
-size_t used = 0;
-bool overflow = false;
+SerialInbox inbox(output);
+void readSerial(void*) {
+    for (;;) {
+        for (unsigned i = 0; i < 32 && Serial.available(); ++i) {
+            int c = Serial.read();
+            if (c >= 0) inbox.feed(static_cast<char>(c));
+        }
+        vTaskDelay(1);
+    }
+}
 const char* stateName(State s) {
     switch (s) { case State::Idle: return "IDLE"; case State::Running: return "RUNNING"; default: return "LOCKED"; }
 }
@@ -161,7 +169,7 @@ public:
     }
     uint32_t freeHeap() override { return ESP.getFreeHeap(); }
 } boardPort;
-ApiGateway gateway(api, auth, crypto.hasher(), fwLock);
+ApiGateway gateway(api, auth, crypto.hasher(), fwLock, &output, nowMs);
 EspNetServer net;
 WifiStaging wifiStage;
 bool wifiOk = false;
@@ -237,7 +245,6 @@ void bootStack() {
 }
 void command(const char* cmd) {
     safety.enforceStop(millis()); // physical STOP before any command: a command that ticks the queue must not dispatch a queued zone
-    if (!strcmp(cmd,"stop")) { tasks.stopAll(millis()); say("OK stopped"); return; }
     if (!strcmp(cmd,"lock")) { tasks.emergencyStop(millis()); say("OK locked"); return; }
     if (!strcmp(cmd,"unlock")) {
         const Status s = safety.unlock(millis());
@@ -346,21 +353,18 @@ void command(const char* cmd) {
     say("Commands: unlock | a 5 | b 5 | stop | lock | status | zones | fault | clearfault | rearm | time | bench on | reboot | !");
 }
 void pollSerial() {
-    // Bound work per iteration. '!' locks immediately when received, even mid-line.
-    for (unsigned i=0; i<32 && Serial.available(); ++i) {
-        const char c = static_cast<char>(Serial.read());
-        if (c=='!') { tasks.emergencyStop(millis()); used=0; overflow=true; say("LOCKED"); continue; }
-        if (c=='\r' || c=='\n') {
-            if (!overflow && used) { line[used]='\0'; command(line); }
-            memset(line, 0, sizeof line); // never keep a command (it may hold a secret) after it ran
-            if (overflow) say("Line discarded");
-            used=0; overflow=false; continue;
-        }
-        if (overflow) continue;
-        if (c < 32 || c > 126 || used>=sizeof(line)-1) { overflow=true; continue; }
-        line[used++]=c;
-    }
+    SerialInbox::Message m;
+    if (!inbox.take(m)) return;
+    if (m.stop) {
+        if (m.emergency) tasks.emergencyStop(millis());
+        else tasks.stopAll(millis());
+        output.release();
+        say(m.emergency ? "LOCKED" : "OK stopped");
+    } else if (m.discarded) say("Line discarded");
+    else command(m.text);
+    memset(m.text, 0, sizeof m.text);
 }
+
 }
 void setup() {
     const bool inputOk = gpio_set_direction(GPIO_NUM_34, GPIO_MODE_INPUT) == ESP_OK; // input-only pad, external pull-down; configured before safety.begin(): the first sample decides the initial STOP state
@@ -381,7 +385,8 @@ void setup() {
     watchdog.setArmed(wdtArmed); // known before safety.begin(): an unarmed watchdog faults the supervisor (locked, outputs OFF)
     { char m[96]; snprintf(m, sizeof m, "WDT init=%d reconf=%d add=%d subscribed=%d armed=%d", static_cast<int>(initRc), static_cast<int>(reconfRc), static_cast<int>(addRc), subscribed ? 1 : 0, wdtArmed ? 1 : 0); say(m); }
     bootStack();
-    if (!inputOk || xTaskCreate(monitorStop, "stop", 3072, nullptr, 4, nullptr) != pdPASS) {
+    if (!inputOk || xTaskCreate(monitorStop, "stop", 3072, nullptr, 4, nullptr) != pdPASS ||
+        xTaskCreate(readSerial, "usb", 3072, nullptr, 3, nullptr) != pdPASS) {
         safety.raiseFault(FaultReason::BootCheck, millis());
         say("BOOT_FAULT stop");
     }
@@ -407,10 +412,10 @@ void setup() {
 void loop() {
     fwLock.lock();           // shared with HTTP and crypto, never taken by monitorStop
     safety.poll(millis());   // stall detection + watchdog feed
+    pollSerial();
     wallClock.poll(engine.state() == State::Running); // at most two 20 ms reads, once a minute, never while watering
     tasks.tick(millis());    // ticks the engine, completes/expires/dispatches
     if (!safety.stopActive()) sched.poll(millis()); // never fires without a valid clock, nor while STOP is asserted/latched
-    pollSerial();
     pollCrypto();
     safety.enforceStop(millis()); // STOP pressed during serial/crypto handling is enforced before the final tick
     tasks.tick(millis());

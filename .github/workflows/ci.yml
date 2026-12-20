@@ -24,6 +24,8 @@ jobs:
         run: sh tests/run.sh
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
+      - name: Loopback STOP and authorization
+        run: sh simulation/web/run.sh --test-stop
       - name: Simulation runner self-test (fake emulator, negative tests)
         run: node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs
   firmware-build:

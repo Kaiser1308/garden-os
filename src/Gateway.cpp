@@ -33,8 +33,16 @@ void ApiGateway::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
             return;
         }
     }
-    Guard g(lock_);   // everything else (and malformed logins, which the API rejects without hashing)
-    api_.handle(req, now, out);
+    // Validate the exact global route and JSON before touching the pins.
+    // Session access is separately serialized, never held while taking lock_.
+    const bool stop = cutoff_ && req.method && !strcmp(req.method, "POST") &&
+        req.path && !strcmp(req.path, "/api/v1/system/stop") &&
+        (!req.bodyLen || (req.body && req.bodyLen <= kApiBodyMax && body.parse(req.body, req.bodyLen))) &&
+        auth_.check(req.token, clock_ ? clock_() : now) != Role::None;
+    if (stop) cutoff_->hold();
+    Guard g(lock_);
+    api_.handle(req, clock_ ? clock_() : now, out);
+    if (stop) cutoff_->release();
 }
 
 Status provisionUser(AuthService& auth, PasswordHasher& hasher, Lockable& lock, const char* name, const char* password, Role role) {

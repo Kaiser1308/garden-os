@@ -9,9 +9,11 @@ class Lockable { public: virtual ~Lockable() = default; virtual void lock() = 0;
 
 class ApiGateway : public ApiHandler {
 public:
-    ApiGateway(ApiService& api, AuthService& auth, PasswordHasher& hasher, Lockable& lock) : api_(api), auth_(auth), hasher_(hasher), lock_(lock) {}
+    ApiGateway(ApiService& api, AuthService& auth, PasswordHasher& hasher, Lockable& lock, SoftwareCutoff* cutoff = nullptr, uint32_t (*clock)() = nullptr) : cutoff_(cutoff), clock_(clock),  api_(api), auth_(auth), hasher_(hasher), lock_(lock) {}
     void handle(const ApiRequest& req, uint32_t now, ApiResponse& out) override;
 private:
+    SoftwareCutoff* cutoff_;
+    uint32_t (*clock_)();
     ApiService& api_; AuthService& auth_; PasswordHasher& hasher_; Lockable& lock_;
 };
 

@@ -102,6 +102,7 @@ Status AuthService::loginComplete(const char* name, const uint8_t (&h)[32], uint
         return Status::InvalidPayload;
     }
     fails_ = 0;
+    std::lock_guard<std::mutex> guard(sessionMutex_);
     Session* slot = nullptr;
     for (size_t i = 0; i < kMaxSessions; ++i) {
         Session& s = sessions_[i];
@@ -142,11 +143,13 @@ Status AuthService::login(const char* name, const char* password, uint32_t now, 
 
 void AuthService::logout(const char* token) {
     if (!token || strlen(token) != 32) return;
+    std::lock_guard<std::mutex> guard(sessionMutex_);
     for (size_t i = 0; i < kMaxSessions; ++i) if (sessions_[i].used && ctEqualStr(sessions_[i].token, token, 32)) sessions_[i].used = false;
 }
 
 Role AuthService::check(const char* token, uint32_t now) {
     if (!token || strlen(token) != 32) return Role::None;
+    std::lock_guard<std::mutex> guard(sessionMutex_);
     Role found = Role::None;
     for (size_t i = 0; i < kMaxSessions; ++i) {
         Session& s = sessions_[i];

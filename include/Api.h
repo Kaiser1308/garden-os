@@ -1,4 +1,5 @@
 #pragma once
+#include <mutex>
 // M6a: transport-independent REST service (docs/API_SPEC.md). No HTTP server, no heap, no blocking, no GPIO.
 // A transport (M7/M8: ESP32 HTTP server on the trusted LAN only) fills ApiRequest, calls ApiService::handle() from the
 // single main-loop context, and writes the response. Handlers only call the services that already enforce the safety
@@ -75,6 +76,7 @@ private:
     struct Session { bool used; char token[33]; Role role; uint32_t lastMs; };
     PasswordHasher& hasher_; RandomSource& rng_; uint32_t iterations_;
     User users_[kMaxUsers]; size_t userCount_ = 0;
+    std::mutex sessionMutex_;
     Session sessions_[kMaxSessions] = {};
     uint8_t fails_ = 0; uint32_t lockedAt_ = 0; bool locked_ = false;
 };

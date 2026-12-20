@@ -5,4 +5,5 @@ set -eu
 cd "$(dirname "$0")/../.."
 mkdir -p simulation/out
 c++ -std=c++11 -O1 -pthread -Wall -Wextra -Werror -Iinclude $(ls src/*.cpp | grep -v 'src/main.cpp') simulation/web/server.cpp -lcrypto -o simulation/out/web-server
+if [ "${1:-}" = "--test-stop" ]; then exec node --test simulation/web/stop.test.mjs; fi
 exec simulation/out/web-server "${1:-8090}"

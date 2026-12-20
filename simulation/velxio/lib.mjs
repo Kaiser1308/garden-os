@@ -48,6 +48,12 @@ export class PinMonitor {
   state(pin) { return this.states.has(pin) ? this.states.get(pin) : 'UNKNOWN'; }
   command(text, t) {
     this._lastCommandAt = t;
+    for (const line of text.split(/[\r\n]/)) {
+      if (line.includes('!')) this._locked = this._stopped = true;
+      if (line === 'stop') this._stopped = true;
+      if (line === 'unlock') this._locked = false;
+      if (!this._locked && /^[ab] ([1-9]|[1-5][0-9]|60)$/.test(line)) this._stopped = false;
+    }
     if (/(^|\n)\s*(stop|!)/i.test(text)) for (const pin of this.guarded) if (this.states.get(pin) === 1) this._pendingStops.push({ pin, t, command: text.trim() });
   }
   change(pin, state, t) {
@@ -56,6 +62,7 @@ export class PinMonitor {
     this.transitions.push({ t, pin, state });
     if (!this.guarded.has(pin)) return;
     if (state === 1 && prev !== 1) {
+      if (this._stopped) this.violations.push({ t, kind: 'rise-after-stop', detail: 'GPIO' + pin + ' rose after STOP without a new start' });
       this._riseAt.set(pin, t);
       if (this._lastCommandAt === null || t - this._lastCommandAt > this.edgeWindowMs) this.violations.push({ t, kind: 'unexpected-rising-edge', detail: 'GPIO' + pin + ' went HIGH with no serial command in the previous ' + this.edgeWindowMs + ' ms' });
       for (const group of this.exclusive) if (group.includes(pin)) {

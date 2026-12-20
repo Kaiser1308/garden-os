@@ -1,4 +1,5 @@
 #include "Gateway.h"
+#include "SerialInbox.h"
 #include "StopCutoff.h"
 #include <functional>
 #include "Provision.h"
@@ -12,7 +13,7 @@ using namespace garden;
 static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
-struct Fake : Output { bool on[2] = {false, false}; void allOff() override { on[0] = on[1] = false; } bool allInactive() const override { return !on[0] && !on[1]; } void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; } };
+struct Fake : Output { int edges = 0; bool on[2] = {false, false}; void allOff() override { on[0] = on[1] = false; } bool allInactive() const override { return !on[0] && !on[1]; } void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; ++edges; } };
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct LStore : LockStore { bool locked = false, has = false; LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; } bool save(bool l) override { locked = l; has = true; return true; } };
 struct Pin : StopSampler { bool high = true; bool healthy() override { return high; } };
@@ -24,19 +25,19 @@ struct MemBlob : BlobStore { std::function<void()> onWrite; std::map<std::string
 struct Rng : RandomSource { std::function<void()> onFill; uint32_t x = 99; bool fill(uint8_t* o, size_t n) override { if (onFill) onFill(); for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
 
 // Lock that records ownership: the hasher asserts it is NOT held (the whole point of the two-phase design).
-struct TLock : Lockable { int depth = 0, locks = 0, maxDepth = 0; void lock() override { assert(depth == 0); ++depth; ++locks; maxDepth = depth; } void unlock() override { assert(depth == 1); --depth; } };
+struct TLock : Lockable { std::function<void()> beforeLock; int depth = 0, locks = 0, maxDepth = 0; void lock() override { if (beforeLock) beforeLock(); assert(depth == 0); ++depth; ++locks; maxDepth = depth; } void unlock() override { assert(depth == 1); --depth; } };
 struct Hash : PasswordHasher { TLock* l = nullptr; CryptoResult mode = CryptoResult::Ok; int calls = 0;
     CryptoResult hash(const uint8_t salt[16], uint32_t it, const char* pw, uint8_t out[32]) override { ++calls; assert(!l || l->depth == 0); if (mode != CryptoResult::Ok) return mode;
         uint32_t h = 2166136261u ^ it; for (int i = 0; i < 16; ++i) h = (h ^ salt[i]) * 16777619u; for (const char* p = pw; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
         for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } return CryptoResult::Ok; } };
 
 struct Env {
-    Fake f; Pin pin; StopCutoff<std::mutex> cutoff{f, pin};
+    Fake f; Pin pin; StopCutoff<std::mutex> cutoff{f, pin, [] { return clockMs; }};
     DebouncedStop stop{cutoff, [] { return clockMs; }};
     IrrigationEngine e{cutoff}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st}; TaskManager q{m, e}; LStore ls; Wdt wdt;
     SafetySupervisor sup{e, q, ls, stop, wdt}; EventLog log; Hash hh; Rng rng; AuthService auth{hh, rng, 2000}; ApiService api{m, q, sup, log, auth, rng};
-    TLock lk; ApiGateway gw{api, auth, hh, lk}; HttpExchange ex{gw}; MemBlob blob; DurableAuthStore as{blob};
-    Env() { hh.l = &lk; m.addObserver(&q); sup.begin(0); assert(sup.rearm(0) == Status::Ok); api.begin(); auth.setStore(&as); }
+    TLock lk; ApiGateway gw; HttpExchange ex{gw}; MemBlob blob; DurableAuthStore as{blob};
+    explicit Env(uint32_t (*clock)() = nullptr) : gw(api, auth, hh, lk, &cutoff, clock) { hh.l = &lk; m.addObserver(&q); sup.begin(0); assert(sup.rearm(0) == Status::Ok); api.begin(); auth.setStore(&as); }
     int call(const std::string& method, const std::string& path, const std::string& body, const char* tok, ApiResponse& r, uint32_t now = 1000) {
         ApiRequest rq{method.c_str(), path.c_str(), nullptr, body.empty() ? nullptr : body.c_str(), body.size(), tok}; gw.handle(rq, now, r); return r.status; }
 };
@@ -58,7 +59,7 @@ static void stopDuringDispatch(bool storage) {
         x.cutoff.monitor();
         assert(x.f.allInactive() && x.e.state() == State::Running);
         x.pin.high = true;
-        x.cutoff.energize(1); // stale start after release, before supervisor runs
+        assert(!x.cutoff.startTimed(1, clockMs, 1000)); // stale start after release, before supervisor runs
         assert(x.f.allInactive());
     };
     if (storage) x.blob.onWrite = pause;
@@ -79,7 +80,126 @@ static void stopDuringDispatch(bool storage) {
     PASS(storage ? "STOP during locked blob write" : "STOP during locked HTTP login");
 }
 
+static void queuePair(Env& x) {
+    char device[kIdLen], zone[kIdLen];
+    uint32_t id;
+    assert(x.sup.unlock(clockMs) == Status::Ok);
+    for (uint8_t i = 0; i < 2; ++i) {
+        assert(x.m.createDevice(DeviceInput{i ? "V2" : "V1", i, true}, device) == Status::Ok);
+        assert(x.m.createZone(ZoneInput{i ? "B" : "A", "", "", device, true, 1, 30, 120, 3}, zone) == Status::Ok);
+        assert(x.q.enqueue(zone, 1, TaskSource::Manual, clockMs, id) == Status::Ok);
+    }
+    assert(x.f.on[0] && x.q.queuedCount() == 1);
+}
+
+static void stalledWrite(bool usb) {
+    Env x;
+    SerialInbox inbox(x.cutoff);
+    clockMs = 0xffffff00u;
+    queuePair(x);
+    bool seen = false;
+    x.blob.onWrite = [&] {
+        if (seen) return;
+        seen = true;
+        assert(x.lk.depth == 1);
+        clockMs += 999;
+        x.cutoff.monitor();
+        assert(x.f.on[0]);
+        if (usb) {
+            for (char c : std::string("unlock\na 2\nb 3\na 1\na 1\nstop\nstop\n")) inbox.feed(c);
+            assert(x.f.allInactive());
+        }
+        ++clockMs;
+        x.cutoff.monitor();
+        assert(x.f.allInactive() && x.e.state() == State::Running);
+    };
+    assert(provisionUser(x.auth, x.hh, x.lk, "admin", "correct-horse", Role::Admin) == Status::Ok);
+    assert(seen);
+    x.q.tick(clockMs);
+    if (usb) {
+        SerialInbox::Message m;
+        assert(inbox.take(m) && m.stop && !m.emergency);
+        x.q.stopAll(clockMs);
+        x.cutoff.release();
+        assert(!x.q.running() && !x.q.queuedCount() && x.f.edges == 1);
+        assert(x.e.start(1, 1, clockMs) == Result::Ok);
+        inbox.feed('!');
+        assert(x.f.allInactive() && inbox.take(m) && m.emergency);
+        x.q.emergencyStop(clockMs);
+        x.cutoff.release();
+        assert(x.e.state() == State::Locked);
+    } else {
+        assert(x.f.on[1] && x.f.edges == 2);
+        x.q.stopAll(clockMs);
+        assert(x.e.start(1, 1, clockMs - 1000) != Result::Ok && x.f.edges == 2);
+    }
+    PASS(usb ? "USB STOP during flash suppresses queued edges despite inbox overflow" :
+         "deadline during flash across rollover, stale start rejected, next valid dispatch permitted");
+}
+
+static void httpStop() {
+    Env x([] { return clockMs; });
+    clockMs = 1000;
+    assert(provisionUser(x.auth, x.hh, x.lk, "user", "correct-horse", Role::Operator) == Status::Ok);
+    char token[33]; Role role;
+    assert(x.auth.login("user", "correct-horse", clockMs, token, role) == Status::Ok);
+    queuePair(x);
+    ApiResponse r;
+    const char* path = "/api/v1/system/stop";
+    x.lk.beforeLock = [&] { assert(x.f.on[0]); };
+    assert(x.call("POST", path, "", nullptr, r) == 401);
+    assert(x.call("POST", path, "{", token, r) == 400);
+    assert(x.call("GET", path, "", token, r) == 405);
+    assert(x.call("POST", "/api/v1/system/unlock", "", token, r) == 403);
+    bool waited = false;
+    x.lk.beforeLock = [&] {
+        waited = true;
+        assert(x.f.allInactive() && x.q.running());
+        clockMs += 1000;
+        x.q.tick(clockMs); // lock owner finishes A before the waiting HTTP handler enters
+        assert(x.f.edges == 1);
+    };
+    assert(x.call("POST", path, "{}", token, r) == 200 && waited);
+    assert(x.e.state() == State::Locked && !x.q.running() && !x.q.queuedCount() && x.f.edges == 1);
+    x.lk.beforeLock = nullptr;
+    clockMs += kSessionIdleMs;
+    assert(x.sup.unlock(clockMs) == Status::Ok && x.e.start(0, 1, clockMs) == Result::Ok);
+    assert(x.call("POST", path, "", token, r) == 401 && x.f.on[0]);
+    PASS("authenticated HTTP STOP inhibits dispatch before firmware lock, rejected requests do not trip");
+}
+
+static void overlappingStops() {
+    Env x;
+    clockMs = 100;
+    queuePair(x);
+    SerialInbox inbox(x.cutoff);
+    inbox.feed('!');
+    SerialInbox::Message m;
+    assert(inbox.take(m) && m.emergency);
+    x.cutoff.hold(); // concurrent HTTP STOP
+    x.q.emergencyStop(clockMs);
+    x.cutoff.release();
+    assert(x.sup.unlock(clockMs) == Status::Ok);
+    assert(x.e.start(1, 1, clockMs) != Result::Ok && x.f.edges == 1);
+    x.pin.high = false;
+    x.cutoff.monitor();
+    x.pin.high = true;
+    x.q.emergencyStop(clockMs);
+    x.cutoff.release();
+    x.sup.enforceStop(clockMs);
+    assert(x.sup.unlock(clockMs) == Status::StopActive);
+    assert(x.sup.rearm(clockMs) == Status::StopActive);
+    clockMs += kStopReleaseMs;
+    assert(x.sup.unlock(clockMs) == Status::StopActive && x.f.edges == 1);
+    assert(x.sup.rearm(clockMs) == Status::Ok && x.e.state() == State::Locked);
+    PASS("overlapping software stops cannot clear each other or bypass physical rearm");
+}
+
 int main() {
+    overlappingStops();
+    stalledWrite(false);
+    stalledWrite(true);
+    httpStop();
     stopDuringDispatch(false);
     stopDuringDispatch(true);
     { Env x; assert(provisionUser(x.auth, x.hh, x.lk, "admin", "correct-horse", Role::Admin) == Status::Ok);

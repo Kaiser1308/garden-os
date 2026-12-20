@@ -7,9 +7,22 @@ namespace garden {
 // together so a concurrent start cannot overwrite a trip. Only the firmware
 // lock owner consumes pending samples, via DebouncedStop and SafetySupervisor.
 template<class Mutex>
-class StopCutoff final : public Output, public StopSampler {
+class StopCutoff final : public Output, public StopSampler, public SoftwareCutoff {
 public:
-    StopCutoff(Output& pins, StopSampler& input) : pins_(pins), input_(input) {}
+    StopCutoff(Output& pins, StopSampler& input, uint32_t (*now)() = nullptr)
+        : pins_(pins), input_(input), now_(now) {}
+
+    // One hold per in-flight STOP. Neither engine cleanup nor physical
+    // debounce may clear another producer's inhibit.
+    void hold() override {
+        std::lock_guard<Mutex> guard(mutex_);
+        ++holds_;
+        off();
+    }
+    void release() override {
+        std::lock_guard<Mutex> guard(mutex_);
+        if (holds_) --holds_;
+    }
 
     void monitor() {
         std::lock_guard<Mutex> guard(mutex_);
@@ -25,26 +38,42 @@ public:
     void energize(uint8_t zone) override {
         std::lock_guard<Mutex> guard(mutex_);
         sample();
-        if (!pending_) pins_.energize(zone);
+        if (!pending_ && !holds_ && !now_) pins_.energize(zone);
+    }
+    bool startTimed(uint8_t zone, uint32_t start, uint32_t duration) override {
+        std::lock_guard<Mutex> guard(mutex_);
+        sample();
+        if (pending_ || holds_ || (now_ && now_() - start >= duration)) return false;
+        start_ = start;
+        duration_ = duration;
+        pins_.energize(zone);
+        return true;
     }
     void allOff() override {
         std::lock_guard<Mutex> guard(mutex_);
-        pins_.allOff();
+        off();
     }
     bool allInactive() const override {
         std::lock_guard<Mutex> guard(mutex_);
         return pins_.allInactive();
     }
 private:
+    void off() {
+        duration_ = 0;
+        pins_.allOff();
+    }
     void sample() {
+        if (duration_ && now_ && now_() - start_ >= duration_) off();
         if (!input_.healthy()) {
             pending_ = true;
-            pins_.allOff();
+            off();
         }
     }
     mutable Mutex mutex_;
     Output& pins_;
     StopSampler& input_;
+    uint32_t (*now_)();
+    uint32_t start_ = 0, duration_ = 0, holds_ = 0;
     bool pending_ = false;
 };
 }
