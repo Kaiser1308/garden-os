@@ -9,7 +9,7 @@
 #include "Esp32Net.h"
 #include "Esp32Rtc.h"
 #include "Provision.h"
-#include "StopDebounce.h"
+#include "StopCutoff.h"
 #if !defined(GARDEN_LED_PROTOTYPE) || GARDEN_LED_PROTOTYPE != 1
 #error This firmware is a bench-only LED prototype. Relay deployment is not supported.
 #endif
@@ -37,8 +37,7 @@ public:
         if (zone < 2) gpio_set_level(pins[zone], 1);
     }
 };
-LedOutput output;
-IrrigationEngine engine(output);
+LedOutput leds;
 
 // M5c wiring: every start goes ConfigManager/TaskManager -> engine -> LedOutput (the only GPIO writer).
 // Physical STOP: GPIO34 (input-only, no internal pull) with an external 10k pull-down and a normally-closed contact to
@@ -47,6 +46,24 @@ IrrigationEngine engine(output);
 // never fire and every start is refused, except manual starts after "bench on" (LED bench only, lost at reboot: remove it
 // together with the LED-only guard). The hardware task watchdog IS armed: a hung loop resets the chip, which boots LOCKED with outputs OFF.
 class GpioStopSampler : public StopSampler { public: bool healthy() override { return gpio_get_level(GPIO_NUM_34) == 1; } };
+class PinMutex {
+public:
+    void lock() { portENTER_CRITICAL(&mux_); }
+    void unlock() { portEXIT_CRITICAL(&mux_); }
+private:
+    portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
+};
+GpioStopSampler stopSampler;
+StopCutoff<PinMutex> output(leds, stopSampler);
+IrrigationEngine engine(output);
+
+void monitorStop(void*) {
+    for (;;) {
+        output.monitor();
+        vTaskDelay(1);
+    }
+}
+
 uint32_t nowMs() { return millis(); }
 class TaskWatchdog : public HardwareWatchdog {
 public:
@@ -75,8 +92,7 @@ TaskManager tasks(cfg, engine);
 Ds3231 rtc;
 RtcClock wallClock(rtc, nowMs);
 Scheduler sched(cfg, tasks, wallClock);
-GpioStopSampler stopSampler;
-DebouncedStop stopInput(stopSampler, nowMs);
+DebouncedStop stopInput(output, nowMs);
 TaskWatchdog watchdog;
 EventLog events;
 SafetySupervisor safety(engine, tasks, lockStore, stopInput, watchdog, &budget);
@@ -347,8 +363,8 @@ void pollSerial() {
 }
 }
 void setup() {
-    gpio_set_direction(GPIO_NUM_34, GPIO_MODE_INPUT); // input-only pad, external pull-down; configured before safety.begin(): the first sample decides the initial STOP state
-    output.begin(); engine.begin();
+    const bool inputOk = gpio_set_direction(GPIO_NUM_34, GPIO_MODE_INPUT) == ESP_OK; // input-only pad, external pull-down; configured before safety.begin(): the first sample decides the initial STOP state
+    leds.begin(); engine.begin();
     Serial.setTxBufferSize(512); // enough headroom for boot diagnostics so say() stays non-blocking without dropping WDT line
     Serial.begin(115200);
     say("GARDEN_OS_BOOT state=LOCKED outputs=OFF"); // simulation scenarios key on this line
@@ -365,7 +381,11 @@ void setup() {
     watchdog.setArmed(wdtArmed); // known before safety.begin(): an unarmed watchdog faults the supervisor (locked, outputs OFF)
     { char m[96]; snprintf(m, sizeof m, "WDT init=%d reconf=%d add=%d subscribed=%d armed=%d", static_cast<int>(initRc), static_cast<int>(reconfRc), static_cast<int>(addRc), subscribed ? 1 : 0, wdtArmed ? 1 : 0); say(m); }
     bootStack();
-    const bool lockOk = fwLock.begin(); // static mutex while still single-threaded, before worker/network tasks start
+    if (!inputOk || xTaskCreate(monitorStop, "stop", 3072, nullptr, 4, nullptr) != pdPASS) {
+        safety.raiseFault(FaultReason::BootCheck, millis());
+        say("BOOT_FAULT stop");
+    }
+    const bool lockOk = fwLock.begin(); // before any task that uses fwLock starts
     if (!lockOk) { safety.raiseFault(FaultReason::BootCheck, millis()); say("BOOT_FAULT lock"); }
     const bool cryptoOk = lockOk && crypto.begin();
     say(cryptoOk ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // failure leaves crypto, auth and the network unavailable; irrigation is unaffected
@@ -385,7 +405,7 @@ void setup() {
     memset(&wc, 0, sizeof wc);
 }
 void loop() {
-    fwLock.lock();           // one lock shared with the network task and crypto worker; every holder is bounded
+    fwLock.lock();           // shared with HTTP and crypto, never taken by monitorStop
     safety.poll(millis());   // stall detection + watchdog feed
     wallClock.poll(engine.state() == State::Running); // at most two 20 ms reads, once a minute, never while watering
     tasks.tick(millis());    // ticks the engine, completes/expires/dispatches

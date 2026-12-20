@@ -1,4 +1,6 @@
 #include "Gateway.h"
+#include "StopCutoff.h"
+#include <functional>
 #include "Provision.h"
 #include "Http.h"
 #include <cassert>
@@ -13,12 +15,13 @@ static int count = 0;
 struct Fake : Output { bool on[2] = {false, false}; void allOff() override { on[0] = on[1] = false; } bool allInactive() const override { return !on[0] && !on[1]; } void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; } };
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct LStore : LockStore { bool locked = false, has = false; LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; } bool save(bool l) override { locked = l; has = true; return true; } };
-struct Stop : StopInput { bool asserted() override { return false; } };
+struct Pin : StopSampler { bool high = true; bool healthy() override { return high; } };
+static uint32_t clockMs;
 struct Wdt : HardwareWatchdog { bool armed() override { return true; } bool feed() override { return true; } };
-struct MemBlob : BlobStore { std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false; bool failRead = false;
+struct MemBlob : BlobStore { std::function<void()> onWrite; std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false; bool failRead = false;
     ReadResult read(const char* k, uint8_t* b, size_t cap, size_t& len) override { auto it = m.find(k); if (it == m.end()) return ReadResult::NotFound; if (failRead || it->second.size() > cap) return ReadResult::Error; memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return ReadResult::Ok; }
-    bool write(const char* k, const uint8_t* b, size_t n) override { if (failWrite) return false; m[k].assign(b, b + n); return true; } };
-struct Rng : RandomSource { uint32_t x = 99; bool fill(uint8_t* o, size_t n) override { for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
+    bool write(const char* k, const uint8_t* b, size_t n) override { if (onWrite) onWrite(); if (failWrite) return false; m[k].assign(b, b + n); return true; } };
+struct Rng : RandomSource { std::function<void()> onFill; uint32_t x = 99; bool fill(uint8_t* o, size_t n) override { if (onFill) onFill(); for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
 
 // Lock that records ownership: the hasher asserts it is NOT held (the whole point of the two-phase design).
 struct TLock : Lockable { int depth = 0, locks = 0, maxDepth = 0; void lock() override { assert(depth == 0); ++depth; ++locks; maxDepth = depth; } void unlock() override { assert(depth == 1); --depth; } };
@@ -28,7 +31,9 @@ struct Hash : PasswordHasher { TLock* l = nullptr; CryptoResult mode = CryptoRes
         for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } return CryptoResult::Ok; } };
 
 struct Env {
-    Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st}; TaskManager q{m, e}; LStore ls; Stop stop; Wdt wdt;
+    Fake f; Pin pin; StopCutoff<std::mutex> cutoff{f, pin};
+    DebouncedStop stop{cutoff, [] { return clockMs; }};
+    IrrigationEngine e{cutoff}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st}; TaskManager q{m, e}; LStore ls; Wdt wdt;
     SafetySupervisor sup{e, q, ls, stop, wdt}; EventLog log; Hash hh; Rng rng; AuthService auth{hh, rng, 2000}; ApiService api{m, q, sup, log, auth, rng};
     TLock lk; ApiGateway gw{api, auth, hh, lk}; HttpExchange ex{gw}; MemBlob blob; DurableAuthStore as{blob};
     Env() { hh.l = &lk; m.addObserver(&q); sup.begin(0); assert(sup.rearm(0) == Status::Ok); api.begin(); auth.setStore(&as); }
@@ -37,7 +42,46 @@ struct Env {
 };
 static std::string loginBody(const char* u, const char* p) { return std::string("{\"username\":\"") + u + "\",\"password\":\"" + p + "\"}"; }
 
+// Pause inside the real gateway critical section, with no scheduler timing
+// assumptions. The loop cannot poll until this callback returns.
+static void stopDuringDispatch(bool storage) {
+    Env x;
+    clockMs = 1000;
+    assert(x.sup.unlock(clockMs) == Status::Ok);
+    assert(x.e.start(0, 30, clockMs) == Result::Ok);
+    bool visited = false;
+    auto pause = [&] {
+        if (visited) return;
+        visited = true;
+        assert(x.lk.depth == 1 && x.f.on[0]);
+        x.pin.high = false;
+        x.cutoff.monitor();
+        assert(x.f.allInactive() && x.e.state() == State::Running);
+        x.pin.high = true;
+        x.cutoff.energize(1); // stale start after release, before supervisor runs
+        assert(x.f.allInactive());
+    };
+    if (storage) x.blob.onWrite = pause;
+    assert(provisionUser(x.auth, x.hh, x.lk, "admin", "correct-horse", Role::Admin) == Status::Ok);
+    if (!storage) {
+        x.rng.onFill = pause;
+        ApiResponse r;
+        assert(x.call("POST", "/api/v1/auth/login", loginBody("admin", "correct-horse"), nullptr, r) == 200);
+    }
+    assert(visited && !x.lk.depth);
+    x.sup.enforceStop(clockMs);
+    assert(x.e.state() == State::Locked && x.sup.rearm(clockMs) == Status::StopActive);
+    clockMs += kStopReleaseMs;
+    assert(x.sup.clearFault(clockMs) == Status::Ok);
+    assert(x.sup.unlock(clockMs) == Status::StopActive);
+    assert(x.sup.rearm(clockMs) == Status::Ok && x.e.state() == State::Locked);
+    assert(x.sup.unlock(clockMs) == Status::Ok && x.f.allInactive());
+    PASS(storage ? "STOP during locked blob write" : "STOP during locked HTTP login");
+}
+
 int main() {
+    stopDuringDispatch(false);
+    stopDuringDispatch(true);
     { Env x; assert(provisionUser(x.auth, x.hh, x.lk, "admin", "correct-horse", Role::Admin) == Status::Ok);
       assert(x.hh.calls == 1 && x.lk.depth == 0 && x.lk.locks == 2);                         // two short locked phases, hash outside
       ApiResponse r; assert(x.call("POST", "/api/v1/auth/login", loginBody("admin", "correct-horse"), nullptr, r) == 200);

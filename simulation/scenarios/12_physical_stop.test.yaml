@@ -16,6 +16,8 @@ steps:
       part-id: esp
       name: '25'
       value: 1
+  - write-serial: "cryptobench 20000\n"
+  - wait-serial: 'CRYPTO_BENCH started'
   # contact opens (broken wire / pressed STOP): GPIO34 goes LOW
   - set-pin:
       part-id: esp
