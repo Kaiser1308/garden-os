@@ -43,7 +43,7 @@ bool Ds3231::ready() {
     i2c_device_config_t dc = {};
     dc.dev_addr_length = I2C_ADDR_BIT_LEN_7; dc.device_address = 0x68; dc.scl_speed_hz = 100000;
     i2c_master_dev_handle_t d = nullptr;
-    if (i2c_master_bus_add_device(b, &dc, &d) != ESP_OK) return false;
+    if (i2c_master_bus_add_device(b, &dc, &d) != ESP_OK) { close(); return false; }
     dev_ = d;
     return true;
 }

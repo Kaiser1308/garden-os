@@ -83,7 +83,8 @@ int main() {
       b.sc.add(ScheduleInput{zz, 0x7F, 360, 10, true}, ss_);
       b.clk.set(0, 359, 100); b.sc.poll(0); b.clk.set(0, 360, 100);
       m2.failWrite = true;
-      assert(b.sc.poll(1) == 0 && b.f.energize_ == 0 && b.sc.skipped() == 1); // occurrence not durable => skip, never fire
+      uint32_t mday = 0;
+      assert(b.sc.poll(1) == 0 && b.f.energize_ == 0 && b.sc.skipped() == 1 && !b.sc.markerDay(mday)); // occurrence not durable => skip, RAM marker unchanged
       m2.failWrite = false; assert(b.sc.poll(2) == 0); // same minute is not retried
       PASS("occurrence marker not durable => skipped, not retried"); }
     { Mem m2; { Boot b(m2); char dd[kIdLen], zz[kIdLen], ss_[kIdLen];
@@ -105,6 +106,8 @@ int main() {
       bad.s[0].durationSec = kHardCapSec + 1; assert(b.sc.restore(bad) == Status::InvalidDuration);               // never valid: still rejected
       bad.s[0].durationSec = 5; bad.nextId = 0; assert(b.sc.restore(bad) == Status::InvalidPayload);              // id counter behind
       bad.nextId = 1; bad.s[0].minuteOfDay = 1500; assert(b.sc.restore(bad) == Status::InvalidPayload);
+      bad.s[0].minuteOfDay = 5;
+      for (const char* sid : {"sched_1", "sched_001x", "sched_000"}) { memset(bad.s[0].id, 0, kIdLen); strcpy(bad.s[0].id, sid); assert(b.sc.restore(bad) == Status::InvalidPayload); }
       PASS("schedule restore revalidates references, limits and ID counter"); }
     // ---- issue #18: a committed zone edit never leaves schedules that break (or revive after) the next boot.
     // lost = 0: both records saved; 1: the schedule save after the config save is lost (failure / power loss).

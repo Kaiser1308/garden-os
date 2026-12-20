@@ -4,6 +4,7 @@
 // Non-blocking: connecting/reconnecting never stalls the safety loop. One HTTP connection at a time, one request per connection.
 // Plain HTTP, no TLS: trusted LAN only.
 #ifdef ARDUINO
+#include <atomic>
 #include "Provision.h"
 #include "Gateway.h"
 #include "Esp32Crypto.h"
@@ -11,6 +12,7 @@ namespace garden {
 class FreeRtosMutex : public Lockable {
 public:
     FreeRtosMutex();
+    bool begin(); // call once from setup() before starting worker/network tasks
     void lock() override; void unlock() override;
 private:
     void* h_ = nullptr;
@@ -20,14 +22,14 @@ class EspNetServer {
 public:
     // Copies the credentials, wipes the caller's copy, starts the task. Call only when provisioned() is true.
     bool begin(WifiConfig& cfg, ApiHandler& api, EspRawEntropy& entropy);
-    NetState state() const { return state_; }
-    uint32_t served() const { return served_; }
-    uint32_t ip() const { return ip_; } // IPv4, first octet in the low byte; 0 until connected
+    NetState state() const { return state_.load(); }
+    uint32_t served() const { return served_.load(); }
+    uint32_t ip() const { return ip_.load(); } // IPv4, first octet in the low byte; 0 until connected
 private:
     static void taskMain(void* self);
     void run();
     WifiConfig cfg_ = {}; ApiHandler* api_ = nullptr; EspRawEntropy* raw_ = nullptr;
-    volatile NetState state_ = NetState::Off; volatile uint32_t served_ = 0, ip_ = 0;
+    std::atomic<NetState> state_{NetState::Off}; std::atomic<uint32_t> served_{0}, ip_{0};
 };
 }
 #endif

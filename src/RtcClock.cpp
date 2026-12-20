@@ -94,7 +94,7 @@ void RtcClock::poll(bool watering) {
     if (!readGood(again)) return;
     const uint32_t day = localDay(again.utc);
     if (gap(again.utc, r.utc) > kRtcMaxStepSec) last_ = ClockState::Disagrees;
-    else if (known_ && (day + kDayBack < knownDay_ || day > knownDay_ + kDayAhead)) last_ = ClockState::DayMismatch;
+    else if (known_ && ((day < knownDay_ && knownDay_ - day > kDayBack) || (day > knownDay_ && day - knownDay_ > kDayAhead))) last_ = ClockState::DayMismatch;
     else { take(again.utc); trust_ = Trust::Yes; }
 }
 bool RtcClock::valid() const { return trust_ == Trust::Yes && elapsed() - goodAt_ <= kRtcHoldMs; }

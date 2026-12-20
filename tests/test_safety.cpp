@@ -205,5 +205,18 @@ int main() {
       assert(x.f.energized == 0 && !x.q.running() && x.q.find(id)->status == TaskStatus::Cancelled && x.q.find(id)->reason == StopReason::EmergencyStop && x.b.usedSec(x.z1) == 0);
       x.stop.down = false; x.s.poll(3); assert(x.e.state() == State::Locked && x.s.unlock(4) == Status::StopActive); // latched
       PASS("STOP pressed during the durable reservation: the valve never opens"); }
+    { Env x; EventLog ev; x.s.setLog(&ev);
+      assert(x.s.rearm(10) == Status::Ok && ev.size() == 0); // not latched: no fake Rearmed event
+      x.stop.down = true; x.s.poll(20); assert(x.s.stopLatched());
+      x.stop.down = false; assert(x.s.rearm(30) == Status::Ok && !x.s.stopLatched());
+      assert(ev.size() == 1 && ev.at(0)->type == EventType::Rearmed && ev.at(0)->tsMs == 30);
+      PASS("rearm emits EventType::Rearmed only when clearing an active STOP latch"); }
+    { Env x; uint32_t id; x.q.setBudget(&x.b, &x.clk); // STOP already asserted before dispatch: zero flash writes
+      assert(x.s.unlock(1) == Status::Ok);
+      const int saves0 = x.bs.saves;
+      x.stop.down = true; // asserted without poll yet
+      assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 2, id) == Status::Ok);
+      assert(x.f.energized == 0 && x.bs.saves == saves0 && x.q.find(id)->status == TaskStatus::Cancelled && x.q.find(id)->reason == StopReason::EmergencyStop);
+      PASS("STOP already asserted before dispatch skips budget flash write and never energizes"); }
     printf("%d passed\n", count);
 }

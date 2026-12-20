@@ -102,7 +102,7 @@ bool HttpRequestParser::parseHead() {
             haveCL = true;
         } else if (ieq(p, nl, "transfer-encoding")) return fail(501);
         else if (ieq(p, nl, "expect")) return fail(417);
-        else if (ieq(p, nl, "content-type")) jsonCT = ieqPrefix(v, vn, "application/json");
+        else if (ieq(p, nl, "content-type")) jsonCT = ieqPrefix(v, vn, "application/json") && (vn == 16 || v[16] == ';' || v[16] == ' ' || v[16] == '\t');
         else if (ieq(p, nl, "authorization")) {
             if (haveAuth) return fail(400);
             haveAuth = true; token_[0] = 0;

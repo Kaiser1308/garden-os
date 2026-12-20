@@ -22,9 +22,11 @@ private:
 class DurableAuthStore : public AuthStore {
 public:
     explicit DurableAuthStore(BlobStore& s) : obj_(s, "auth", 0x47415554u) {}
-    bool save(const AuthState& s) override { return obj_.save(s); }
-    LoadResult load(AuthState& out) { return obj_.load(out); }
+    bool save(const AuthState& s) override { return !blocked_ && obj_.save(s); }
+    // Corrupt => refuse saves until a load succeeds: RAM has 0 users and would overwrite existing accounts.
+    LoadResult load(AuthState& out) { const LoadResult r = obj_.load(out); blocked_ = r == LoadResult::Corrupt; return r; }
 private:
+    bool blocked_ = false;
     DurableObject<AuthState> obj_;
 };
 

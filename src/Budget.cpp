@@ -78,7 +78,8 @@ bool DailyBudget::release(const char* zoneId, uint32_t unusedSec, uint32_t reser
 Status DailyBudget::alignDay(uint32_t day) {
     if (!begun_ || faulted_) return Status::StorageError;
     if (!rec_.dayValid) return Status::Ok;
-    const bool back = rec_.day > day + kDayBack, ahead = day > rec_.day + kDayAhead;
+    const bool back = rec_.day > day && rec_.day - day > kDayBack;
+    const bool ahead = day > rec_.day && day - rec_.day > kDayAhead;
     if (!back && !ahead) return Status::Ok;
     BudgetRecord next = rec_;
     next.day = day;

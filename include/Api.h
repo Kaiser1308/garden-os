@@ -59,6 +59,7 @@ public:
     Status addUserFinish(const char* name, Role role, const uint8_t (&salt)[16], uint32_t iterations, const uint8_t (&hash)[32]);
     Status loginPrepare(const char* name, uint32_t now, uint8_t (&salt)[16], uint32_t& iterations); // Busy = rate limited (no hashing needed)
     Status loginComplete(const char* name, const uint8_t (&hash)[32], uint32_t now, char (&token)[33], Role& role);
+    Status loginReject(uint32_t now); // counts an invalid-length password as a failed login (401, not 503)
     void setStore(AuthStore* s) { store_ = s; }
     Status restore(const AuthState& s);   // validates untrusted snapshot; leaves current users untouched on failure
     // Ok: token (33 bytes incl NUL), role. InvalidPayload bad credentials; Busy = rate limited; StorageError = no entropy / full.

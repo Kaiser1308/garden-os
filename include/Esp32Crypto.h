@@ -20,10 +20,10 @@ public:
     bool begin();
     void rfStarting();
     void rfStopped();
-    bool ready() override { return noiseOn_ || rfActive_; }
+    bool ready() override { return noiseOn_.load() || rfActive_.load(); }
     bool read(uint8_t* out, size_t n) override;       // paced reads: the noise source needs time between 32-bit words
 private:
-    bool noiseOn_ = false, rfActive_ = false;
+    std::atomic<bool> noiseOn_{false}, rfActive_{false};
 };
 
 class MbedCtrDrbg : public DrbgBackend {

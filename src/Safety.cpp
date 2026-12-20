@@ -56,10 +56,11 @@ Status SafetySupervisor::unlock(uint32_t now) {
 }
 
 Status SafetySupervisor::rearm(uint32_t now) {
-    (void)now;
     if (stop_.asserted()) return Status::StopActive;
     if (!engine_.outputsInactive()) return Status::OutputActive; // readback still shows an output on: stay latched
+    const bool wasLatched = stopLatched_;
     stopLatched_ = false; // does NOT unlock: unlock() is a separate explicit act
+    if (wasLatched && log_) log_->add(EventType::Rearmed, "", 0, 0, now);
     return Status::Ok;
 }
 

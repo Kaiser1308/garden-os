@@ -17,10 +17,15 @@ void ApiGateway::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
             name[sizeof name - 1] = 0; pw[sizeof pw - 1] = 0;
             LoginPre pre; memset(&pre, 0, sizeof pre);
             uint8_t salt[16]; uint32_t it = 0;
+            const size_t pwLen = strlen(pw);
             { Guard g(lock_); pre.st = auth_.loginPrepare(name, now, salt, it); }
             if (pre.st == Status::Ok) {                       // hash with the lock RELEASED
-                const CryptoResult cr = hasher_.hash(salt, it, pw, pre.hash);
-                if (cr != CryptoResult::Ok) { memset(pre.hash, 0, sizeof pre.hash); pre.st = cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; }
+                if (pwLen == 0 || pwLen > kPasswordMax) {
+                    pre.st = Status::InvalidPayload;          // invalid password length: 401 + rate-limited, never 503
+                } else {
+                    const CryptoResult cr = hasher_.hash(salt, it, pw, pre.hash);
+                    if (cr != CryptoResult::Ok) { memset(pre.hash, 0, sizeof pre.hash); pre.st = cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; }
+                }
             }
             memset(pw, 0, sizeof pw);
             { Guard g(lock_); api_.handleLogin(req, pre, now, out); }

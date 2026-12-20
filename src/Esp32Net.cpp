@@ -14,8 +14,9 @@ extern const char pageEnd[] asm("_binary_web_index_html_end") __attribute__((wea
 namespace garden {
 
 FreeRtosMutex::FreeRtosMutex() {}
-void FreeRtosMutex::lock() { if (!h_) h_ = xSemaphoreCreateMutex(); /* first use is single-threaded (setup) */ xSemaphoreTake(static_cast<SemaphoreHandle_t>(h_), portMAX_DELAY); }
-void FreeRtosMutex::unlock() { xSemaphoreGive(static_cast<SemaphoreHandle_t>(h_)); }
+bool FreeRtosMutex::begin() { if (!h_) h_ = xSemaphoreCreateMutex(); return h_ != nullptr; }
+void FreeRtosMutex::lock() { if (!h_) h_ = xSemaphoreCreateMutex(); if (h_) xSemaphoreTake(static_cast<SemaphoreHandle_t>(h_), portMAX_DELAY); }
+void FreeRtosMutex::unlock() { if (h_) xSemaphoreGive(static_cast<SemaphoreHandle_t>(h_)); }
 
 namespace { HttpExchange* gExchange = nullptr; }
 
@@ -25,7 +26,8 @@ bool EspNetServer::begin(WifiConfig& cfg, ApiHandler& api, EspRawEntropy& entrop
     api_ = &api; raw_ = &entropy;
     static HttpExchange exchange(api);           // ~20 KB of buffers: static, never on a task stack
     gExchange = &exchange;
-    if (pageStart) exchange.setPage(pageStart, static_cast<size_t>(pageEnd - pageStart) - 1);
+    const char* ps = pageStart; const char* pe = pageEnd;
+    if (ps && pe > ps) exchange.setPage(ps, static_cast<size_t>(pe - ps) - 1);
     state_ = NetState::Connecting;
     // 16 KB like the loop task: saving the config from a web request ends in the same nvs_set_blob that overflowed 8 KB.
     if (xTaskCreatePinnedToCore(taskMain, "net", 16 * 1024, this, 1, nullptr, 0) != pdPASS) { memset(&cfg_, 0, sizeof cfg_); state_ = NetState::Failed; return false; }
@@ -48,8 +50,9 @@ void EspNetServer::run() {
     for (;;) {
         const uint32_t now = millis();
         if (WiFi.status() != WL_CONNECTED) {
-            if (listening) { server.end(); listening = false; }
+            if (listening) { server.end(); MDNS.end(); listening = false; }
             if (haveClient) { client.stop(); haveClient = false; }
+            ip_ = 0;
             state_ = NetState::Connecting;
             if (now - lastKick > 15000) { lastKick = now; WiFi.reconnect(); }   // non-blocking retry
             vTaskDelay(pdMS_TO_TICKS(200));
@@ -65,8 +68,9 @@ void EspNetServer::run() {
         // feed whatever has arrived (bounded per pass), then check for completion/timeouts
         int avail = client.available();
         if (avail > 0) {
-            const size_t n = client.read(buf, avail > (int)sizeof buf ? sizeof buf : (size_t)avail);
-            if (n > 0) { silent = false; gExchange->feed(buf, n, millis()); }
+            const int r = client.read(buf, avail > (int)sizeof buf ? sizeof buf : (size_t)avail);
+            if (r > 0) { silent = false; gExchange->feed(buf, static_cast<size_t>(r), millis()); }
+            else if (r < 0) { client.stop(); haveClient = false; continue; }
         } else {
             // Browsers open spare connections and send nothing on them: never let one hold up a waiting request (it may be a STOP).
             if (silent && now - acceptedAt > 100 && server.hasClient()) { client.stop(); haveClient = false; continue; }

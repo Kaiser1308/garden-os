@@ -154,21 +154,25 @@ bool userPending = false;
 void userJobFn(void*) { // runs on the crypto worker: hash without holding the firmware lock
     ujob.st = provisionUser(auth, crypto.directHasher(), fwLock, ujob.name, ujob.pass, ujob.role);
     memset(ujob.pass, 0, sizeof ujob.pass);
+    std::atomic_thread_fence(std::memory_order_release);
     ujob.done = true;
 }
 CryptoCheck chk; CryptoBench bench; bool chkPending = false, benchPending = false;
 void pollCrypto() {
     char m[96];
     if (userPending && ujob.done) {
+        std::atomic_thread_fence(std::memory_order_acquire);
         userPending = false;
         say(ujob.st == Status::Ok ? "OK user added" : ujob.st == Status::Busy ? "USER_ADD_FAILED BUSY" : ujob.st == Status::LimitReached ? "USER_ADD_FAILED LIMIT" : ujob.st == Status::InvalidPayload ? "USER_ADD_FAILED INVALID" : "USER_ADD_FAILED STORAGE");
     }
     if (chkPending && chk.done) {
+        std::atomic_thread_fence(std::memory_order_acquire);
         chkPending = false;
         snprintf(m, sizeof m, "CRYPTO selftest=%s rng_source=%s rng=%s health=%s", chk.selfTest ? "PASS" : "FAIL", chk.rngReady ? "READY" : "NOT_READY", chk.rngOk ? "OK" : "FAIL", chk.rngHealthy ? "OK" : "FAIL");
         say(m);
     }
     if (benchPending && bench.done) {
+        std::atomic_thread_fence(std::memory_order_acquire);
         benchPending = false;
         snprintf(m, sizeof m, "CRYPTO_BENCH iterations=%u ms=%u result=%s", static_cast<unsigned>(bench.iterations), static_cast<unsigned>(bench.us / 1000), bench.result == CryptoResult::Ok ? "OK" : "FAIL");
         say(m);
@@ -293,11 +297,11 @@ void command(const char* cmd) {
             static_cast<unsigned>(ip & 255), static_cast<unsigned>(ip >> 8 & 255), static_cast<unsigned>(ip >> 16 & 255), static_cast<unsigned>(ip >> 24));
         say(nm); return;
     }
-    if (!strcmp(cmd,"crypto")) { if (chkPending || benchPending) say("BUSY"); else if (crypto.startCheck(chk)) { chkPending = true; say("CRYPTO started"); } else say("CRYPTO unavailable"); return; }
+    if (!strcmp(cmd,"crypto")) { if (!crypto.beginOk()) say("CRYPTO unavailable"); else if (chkPending || benchPending || userPending || !crypto.startCheck(chk)) say("BUSY"); else { chkPending = true; say("CRYPTO started"); } return; }
     if (!strncmp(cmd,"cryptobench ",12)) {
         const long n = atol(cmd + 12);
         if (n < static_cast<long>(kPbkdf2MinIterations) || n > static_cast<long>(kPbkdf2MaxIterations)) { say("INVALID_ITERATIONS"); return; }
-        if (chkPending || benchPending) say("BUSY"); else if (crypto.startBench(bench, static_cast<uint32_t>(n))) { benchPending = true; say("CRYPTO_BENCH started"); } else say("CRYPTO unavailable");
+        if (!crypto.beginOk()) say("CRYPTO unavailable"); else if (chkPending || benchPending || userPending || !crypto.startBench(bench, static_cast<uint32_t>(n))) say("BUSY"); else { benchPending = true; say("CRYPTO_BENCH started"); }
         return;
     }
     if (!strcmp(cmd,"status")) { status(); return; }
@@ -360,6 +364,7 @@ void setup() {
     watchdog.setArmed(wdtArmed); // known before safety.begin(): an unarmed watchdog faults the supervisor (locked, outputs OFF)
     { char m[96]; snprintf(m, sizeof m, "WDT init=%d reconf=%d add=%d subscribed=%d armed=%d", static_cast<int>(initRc), static_cast<int>(reconfRc), static_cast<int>(addRc), subscribed ? 1 : 0, wdtArmed ? 1 : 0); say(m); }
     bootStack();
+    fwLock.begin(); // create shared mutex while still single-threaded, before worker/network tasks start
     const bool cryptoOk = crypto.begin();
     say(cryptoOk ? "CRYPTO init=OK" : "CRYPTO init=FAIL"); // failure leaves crypto, auth and the network unavailable; irrigation is unaffected
     crypto.setLock(&fwLock);

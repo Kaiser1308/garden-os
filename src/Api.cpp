@@ -118,11 +118,22 @@ Status AuthService::loginComplete(const char* name, const uint8_t (&h)[32], uint
     return Status::Ok;
 }
 
+Status AuthService::loginReject(uint32_t now) {
+    if (locked_) {
+        if (now - lockedAt_ < kLoginLockMs) return Status::Busy;
+        locked_ = false; fails_ = 0;
+    }
+    if (++fails_ >= kLoginFailLimit) { locked_ = true; lockedAt_ = now; }
+    return Status::InvalidPayload;
+}
+
 Status AuthService::login(const char* name, const char* password, uint32_t now, char (&token)[33], Role& role) {
     uint8_t salt[16]; uint32_t it = 0; uint8_t h[32];
     const Status p = loginPrepare(name, now, salt, it);
     if (p != Status::Ok) return p;
-    const CryptoResult cr = hasher_.hash(salt, it, password ? password : "", h);
+    const size_t pwLen = password ? strlen(password) : 0;
+    if (pwLen == 0 || pwLen > kPasswordMax) return loginReject(now); // cannot match any account; 401, never 503
+    const CryptoResult cr = hasher_.hash(salt, it, password, h);
     if (cr != CryptoResult::Ok) { memset(h, 0, sizeof h); return cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; } // never counted as a wrong password
     const Status s = loginComplete(name, h, now, token, role);
     memset(h, 0, sizeof h);
@@ -368,6 +379,7 @@ void ApiService::route(Ctx& c) {
         if (st != Status::Ok) { fail(o, st); return; }
         if (rq) { Dedupe& dd = dedupe_[dedupeNext_]; dedupeNext_ = (dedupeNext_ + 1) % kDedupeSlots; dd.used = true; strcpy(dd.reqId, rq->str); dd.hash = h; dd.taskId = taskId; }
         const Task* t = tasks_.find(taskId);
+        if (!t) { failRaw(o, 500, "INTERNAL", "Lỗi nội bộ"); return; }
         JsonOut w(o.body, sizeof o.body); begin(w); taskJson(w, *t, c.now); done(w, 202); return; // 202 = accepted, not "water is flowing"
     };
 
@@ -381,7 +393,8 @@ void ApiService::route(Ctx& c) {
             if (!c.haveBody || !u || !p) { fail(o, Status::InvalidPayload); return; }
             char tok[33]; Role r;
             Status st;
-            if (pre_) { st = pre_->st == Status::Ok ? auth_.loginComplete(u->str, pre_->hash, c.now, tok, r) : pre_->st; }
+            if (pre_) { st = pre_->st == Status::Ok ? auth_.loginComplete(u->str, pre_->hash, c.now, tok, r)
+                : (pre_->st == Status::InvalidPayload ? auth_.loginReject(c.now) : pre_->st); }
             else st = auth_.login(u->str, p->str, c.now, tok, r);
             if (st == Status::Busy) { failRaw(o, 429, "RATE_LIMITED", "Thử lại sau"); return; }
             if (st == Status::InvalidPayload) { failRaw(o, 401, "UNAUTHORIZED", "Sai tên đăng nhập hoặc mật khẩu"); return; }
@@ -602,6 +615,7 @@ void ApiService::route(Ctx& c) {
             const Task* t = tasks_.find(id); if (!t) { fail(o, Status::TaskNotFound); return; }
             if (t->status == TaskStatus::Queued || t->status == TaskStatus::Running) { const Status st = tasks_.cancelTask(id, c.now); if (st != Status::Ok) { fail(o, st); return; } } // finished tasks: idempotent
             t = tasks_.find(id);
+            if (!t) { fail(o, Status::TaskNotFound); return; }
             JsonOut w(o.body, sizeof o.body); begin(w); taskJson(w, *t, c.now); done(w, 200); return;
         }
         notFound(); return;

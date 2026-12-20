@@ -39,7 +39,8 @@ void TaskManager::syncEpoch() {
 // Not used on emergency stop / config change / reboot: those stay fully charged.
 void TaskManager::releaseUnused(const Task& t, uint32_t now) {
     if (!budget_ || !t.reservedSec) return;
-    uint32_t elapsed = (now - t.startedMs + 999u) / 1000u;
+    const uint32_t dt = now - t.startedMs;
+    const uint32_t elapsed = dt / 1000u + (dt % 1000u ? 1u : 0u);
     if (elapsed >= t.reservedSec) return;
     budget_->release(t.zoneId, t.reservedSec - elapsed, t.reservedDay);
 }
@@ -124,6 +125,10 @@ void TaskManager::dispatch(uint32_t now) {
         uint32_t secs = t.durationSec;
         const Status v = validate(t.zoneId, secs); // revalidate right before energizing
         if (v != Status::Ok || secs != t.durationSec) { removeAt(best); finish(t, TaskStatus::Failed, StopReason::ValidationFailed); continue; }
+        if (guard_ && guard_->stopActive()) { // STOP already asserted: skip flash reservation and never energize
+            removeAt(best); finish(t, TaskStatus::Cancelled, StopReason::EmergencyStop);
+            return;
+        }
         if (budgeted(t.source)) { // durable reservation BEFORE the valve opens; any doubt denies
             uint32_t day = 0;
             const Status b = budget_->reserve(t.zoneId, t.durationSec, cfg_.findZone(t.zoneId)->dailyLimitSec, *clock_, day);
@@ -171,6 +176,9 @@ Status TaskManager::cancelTask(uint32_t taskId, uint32_t now) {
 
 void TaskManager::stopZone(const char* zoneId, uint32_t now) {
     lastNow_ = now;
+    engine_.tick(now);
+    syncEpoch();
+    finishActive(now);
     if (hasActive_ && sameId(active_.zoneId, zoneId)) {
         engine_.stop();
         releaseUnused(active_, now);
@@ -201,6 +209,9 @@ void TaskManager::setAutomationPaused(bool paused, uint32_t now) {
     lastNow_ = now;
     paused_ = paused;
     if (!paused) return;
+    engine_.tick(now);
+    syncEpoch();
+    finishActive(now);
     if (hasActive_ && active_.source == TaskSource::Scheduled) {
         engine_.stop();
         releaseUnused(active_, now);

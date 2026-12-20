@@ -15,8 +15,8 @@ struct Store : ConfigStorage { bool save(const ConfigState&) override { return t
 struct LStore : LockStore { bool locked = false, has = false; LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; } bool save(bool l) override { locked = l; has = true; return true; } };
 struct Stop : StopInput { bool asserted() override { return false; } };
 struct Wdt : HardwareWatchdog { bool armed() override { return true; } bool feed() override { return true; } };
-struct MemBlob : BlobStore { std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false;
-    ReadResult read(const char* k, uint8_t* b, size_t cap, size_t& len) override { auto it = m.find(k); if (it == m.end()) return ReadResult::NotFound; if (it->second.size() > cap) return ReadResult::Error; memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return ReadResult::Ok; }
+struct MemBlob : BlobStore { std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false; bool failRead = false;
+    ReadResult read(const char* k, uint8_t* b, size_t cap, size_t& len) override { auto it = m.find(k); if (it == m.end()) return ReadResult::NotFound; if (failRead || it->second.size() > cap) return ReadResult::Error; memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return ReadResult::Ok; }
     bool write(const char* k, const uint8_t* b, size_t n) override { if (failWrite) return false; m[k].assign(b, b + n); return true; } };
 struct Rng : RandomSource { uint32_t x = 99; bool fill(uint8_t* o, size_t n) override { for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
 
@@ -97,5 +97,25 @@ int main() {
       raw += std::to_string(body.size()) + "\r\n\r\n" + body; x.ex.begin(1000); assert(x.ex.feed((const uint8_t*)raw.data(), raw.size(), 1000));
       assert(strncmp(x.ex.response(), "HTTP/1.1 401", 12) == 0 && x.lk.depth == 0 && x.hh.calls == 1);
       PASS("HTTP exchange drives the gateway end to end"); }
+    { Env x; assert(provisionUser(x.auth, x.hh, x.lk, "admin", "correct-horse", Role::Admin) == Status::Ok);
+      ApiResponse r; const int calls0 = x.hh.calls;
+      // empty and >64-char passwords must be 401 + rate-limited, never 503 UNAVAILABLE
+      assert(x.call("POST", "/api/v1/auth/login", loginBody("admin", ""), nullptr, r, 1000) == 401 && x.hh.calls == calls0);
+      const std::string tooLong(kPasswordMax + 1, 'a');
+      for (int i = 0; i < 4; ++i) assert(x.call("POST", "/api/v1/auth/login", loginBody("admin", tooLong.c_str()), nullptr, r, 1001 + i) == 401);
+      assert(x.hh.calls == calls0);
+      assert(x.call("POST", "/api/v1/auth/login", loginBody("admin", "correct-horse"), nullptr, r, 1010) == 429); // locked out after 5 bad logins
+      // direct AuthService::login rejects empty/overlong password as InvalidPayload (not StorageError)
+      char tok[33]; Role role;
+      assert(x.auth.login("admin", "", 50000, tok, role) == Status::InvalidPayload && x.hh.calls == calls0);
+      assert(x.auth.login("admin", tooLong.c_str(), 50001, tok, role) == Status::InvalidPayload && x.hh.calls == calls0);
+      PASS("empty or over-long login passwords return 401 and count toward lockout, never 503"); }
+    { Env a; assert(provisionUser(a.auth, a.hh, a.lk, "admin", "correct-horse", Role::Admin) == Status::Ok);
+      Env b; b.blob.m = a.blob.m; b.blob.failRead = true; AuthState s;
+      assert(b.as.load(s) == LoadResult::Corrupt);
+      assert(provisionUser(b.auth, b.hh, b.lk, "other", "another-pass", Role::Admin) == Status::StorageError && b.auth.userCount() == 0);
+      b.blob.failRead = false;
+      assert(b.as.load(s) == LoadResult::Ok && s.count == 1 && !strcmp(s.users[0].name, "admin")); // original account preserved
+      PASS("unreadable auth store refuses saves so existing accounts are never overwritten"); }
     printf("%d passed\n", count);
 }

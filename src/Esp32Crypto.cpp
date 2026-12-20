@@ -91,12 +91,13 @@ void EspCryptoStack::checkJob(void* p) {
     c->rngOk = s->rng_.fill(buf, sizeof buf); c->rngHealthy = s->rng_.healthy();
     if (s->lock_) s->lock_->unlock();
     memset(buf, 0, sizeof buf);                              // bytes are discarded, never printed
+    std::atomic_thread_fence(std::memory_order_release);
     c->done = true;
 }
 bool EspCryptoStack::startCheck(CryptoCheck& out) {
-    if (!ok_) return false;
+    if (!ok_ || (check_ && !check_->done)) return false;
     out = CryptoCheck(); check_ = &out;
-    if (!runner_.startFn(checkJob, this)) return false;
+    if (!runner_.startFn(checkJob, this)) { check_ = nullptr; return false; }
     return true;
 }
 void EspCryptoStack::benchJob(void* p) {
@@ -105,12 +106,14 @@ void EspCryptoStack::benchJob(void* p) {
     const uint32_t t0 = micros();
     b->result = s->direct_.hash(salt, b->iterations, "bench-only-pw", out);
     b->us = micros() - t0; memset(out, 0, sizeof out);
+    std::atomic_thread_fence(std::memory_order_release);
     b->done = true;
 }
 bool EspCryptoStack::startBench(CryptoBench& out, uint32_t iterations) {
-    if (!ok_) return false;
+    if (!ok_ || (bench_ && !bench_->done)) return false;
     out = CryptoBench(); out.iterations = iterations; bench_ = &out;
-    return runner_.startFn(benchJob, this);
+    if (!runner_.startFn(benchJob, this)) { bench_ = nullptr; return false; }
+    return true;
 }
 }
 #endif

@@ -35,13 +35,16 @@ Status Scheduler::restore(const ScheduleState& l) {
     for (uint8_t i = 0; i < l.count; ++i) {
         const Schedule& s = l.s[i];
         if (!memchr(s.id, 0, kIdLen) || !memchr(s.zoneId, 0, kIdLen) || strncmp(s.id, "sched_", 6) != 0) return Status::InvalidPayload;
-        unsigned n = 0; if (sscanf(s.id + 6, "%u", &n) != 1 || n == 0) return Status::InvalidPayload;
+        unsigned n = 0; char canon[kIdLen];
+        if (sscanf(s.id + 6, "%u", &n) != 1 || n == 0 || n > 99999u) return Status::InvalidPayload;
+        snprintf(canon, kIdLen, "sched_%03u", n);
+        if (!sameId(canon, s.id)) return Status::InvalidPayload;
         if (n > maxN) maxN = n;
         if (s.weekdayMask == 0 || (s.weekdayMask & 0x80) || s.minuteOfDay >= 1440) return Status::InvalidPayload;
         if (s.durationSec == 0 || s.durationSec > kHardCapSec) return Status::InvalidDuration;
         for (uint8_t j = 0; j < i; ++j) if (sameId(l.s[j].id, s.id)) return Status::InvalidPayload;
     }
-    if (l.nextId < maxN || l.nextId > 999999u) return Status::InvalidPayload; // IDs must never be reused
+    if (l.nextId < maxN || l.nextId > 99999u) return Status::InvalidPayload; // IDs must never be reused or truncate kIdLen
     count_ = l.count;
     for (size_t i = 0; i < count_; ++i) s_[i] = l.s[i];
     nextId_ = l.nextId; markerValid_ = l.markerValid; marker_ = l.marker;
@@ -77,7 +80,7 @@ Status Scheduler::add(const ScheduleInput& in, char (&outId)[kIdLen]) {
     const Status v = check(in);
     if (v != Status::Ok) return v;
     if (count_ >= kMaxSchedules) return Status::LimitReached;
-    if (nextId_ >= 999999u) return Status::IdExhausted;
+    if (nextId_ >= 99999u) return Status::IdExhausted; // "sched_99999" + NUL == kIdLen (12)
     const size_t oldCount = count_; const uint32_t oldNext = nextId_;
     Schedule& s = s_[count_++];
     memset(&s, 0, sizeof s);
@@ -131,8 +134,9 @@ unsigned Scheduler::poll(uint32_t nowMs) {
     for (size_t i = 0; i < count_; ++i)
         if (s_[i].enabled && s_[i].minuteOfDay == t.minuteOfDay && (s_[i].weekdayMask & (1u << t.weekday))) due = true;
     if (!due) return 0;
+    const bool oldValid = markerValid_; const int64_t oldMarker = marker_;
     markerValid_ = true; marker_ = key;
-    if (!persist()) { ++skipped_; return 0; } // cannot prove this occurrence is recorded: skip rather than risk a repeat
+    if (!persist()) { markerValid_ = oldValid; marker_ = oldMarker; ++skipped_; return 0; } // cannot prove this occurrence is recorded: skip rather than risk a repeat
     unsigned fired = 0;
     for (size_t i = 0; i < count_; ++i) {
         const Schedule& s = s_[i];

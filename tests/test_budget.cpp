@@ -155,5 +155,24 @@ int main() {
     { Env x(100); uint32_t id; assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 0, id) == Status::Ok);
       const int saves = x.bs.saves; assert(!x.b.recoverFromFault() && x.b.usedSec(x.z1) == 10 && x.bs.saves == saves); // not a "reset my quota" command
       PASS("recovery is refused while the budget is healthy"); }
+    { Env x(100); uint32_t id;
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, id) == Status::Ok && x.b.usedSec(x.z1) == 20);
+      x.e.lock(); // emergency lock between ticks: stopZone must NOT refund the locked task
+      x.q.stopZone(x.z1, 1000);
+      assert(x.b.usedSec(x.z1) == 20 && x.q.find(id)->reason == StopReason::EmergencyStop);
+      x.e.unlock();
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Scheduled, 2000, id) == Status::Ok && x.b.usedSec(x.z1) == 40);
+      x.e.lock(); // emergency lock between ticks: pause must NOT refund the locked task
+      x.q.setAutomationPaused(true, 3000);
+      assert(x.b.usedSec(x.z1) == 40 && x.q.find(id)->reason == StopReason::EmergencyStop);
+      x.e.unlock();
+      // extreme elapsed delta near UINT32_MAX must not wrap +999u and refund
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 10000, id) == Status::Ok && x.b.usedSec(x.z1) == 60);
+      x.q.stopAll(10000u + 0xFFFFFE00u);
+      assert(x.b.usedSec(x.z1) == 60);
+      // alignDay must not overflow on UINT32_MAX
+      assert(x.b.alignDay(UINT32_MAX) == Status::Ok && x.b.watermarkDay() == UINT32_MAX);
+      assert(x.b.alignDay(100) == Status::Ok && x.b.watermarkDay() == 100);
+      PASS("stopZone/pause never refund locked tasks; releaseUnused and alignDay are overflow-safe"); }
     printf("%d passed\n", count);
 }
