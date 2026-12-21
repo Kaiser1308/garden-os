@@ -52,9 +52,46 @@ struct Port : SystemPort {
 } port;
 
 static void must(bool ok, const char* what) { if (!ok) { std::cerr << "FAILED: " << what << std::endl; exit(1); } }
+// Optional Linux host observer. The simulator never waits for disk or socket capacity.
+static int journalFd = -1;
+static uint32_t dropped = 0;
+static bool emit(unsigned kind, unsigned ms, unsigned value, unsigned status = 0, unsigned reason = 0) {
+    char packet[80];
+    const int n = snprintf(packet, sizeof packet, "%u %u %u %u %u", kind, ms, value, status, reason);
+    if (send(journalFd, packet, n, MSG_DONTWAIT | MSG_NOSIGNAL) == n) return true;
+    if (dropped != UINT32_MAX) ++dropped;
+    return false;
+}
+
+static void observe() {
+    static uint32_t seen = 0, revision = 0, active = 0;
+    static int valid = -1;
+    if (dropped) {
+        const auto lost = dropped;
+        if (emit(10, nowMs(), lost)) dropped = 0;
+        else dropped = lost; // failed retries are not new events
+    }
+    if (seen != events.total()) {
+        for (size_t i = 0; i < events.size(); ++i) {
+            const Event& e = *events.at(i);
+            if (e.seq <= seen) continue;
+            unsigned id = 0;
+            if (e.type == EventType::TaskFinished) sscanf(e.subject, "task_%u", &id);
+            emit(static_cast<unsigned>(e.type), e.tsMs, id, e.status, e.reason);
+            seen = e.seq;
+        }
+    }
+    const auto* task = tasks.running();
+    if (task && active != task->id) emit(5, task->startedMs, task->id);
+    active = task ? task->id : 0;
+    if (revision != cfg.revision()) emit(6, nowMs(), revision = cfg.revision());
+    if (valid != wall.valid()) emit(7, nowMs(), valid = wall.valid());
+}
+
 static void pass() { // same order as loop() in src/main.cpp
     safety.poll(nowMs()); wall.poll(engine.state() == State::Running); tasks.tick(nowMs());
     if (!safety.stopActive()) sched.poll(nowMs());
+    if (journalFd >= 0) observe();
 }
 
 int main(int argc, char** argv) {
@@ -72,7 +109,11 @@ int main(int argc, char** argv) {
     const int ls = socket(AF_INET, SOCK_STREAM, 0); const int one = 1; setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(static_cast<uint16_t>(portNo)); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     must(bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && listen(ls, 16) == 0, "listen (port in use?)");
-    std::cout << "http://127.0.0.1:" << portNo << "  (admin / vuon-demo, bame / vuon-demo)  simulated valves, nothing is saved after exit" << std::endl;
+    if (argc == 4) {
+        journalFd = atoi(argv[3]);
+        must(journalFd >= 3 && emit(8, nowMs(), 0), "journal socket");
+    }
+    std::cout << "http://127.0.0.1:" << portNo << "  (admin / vuon-demo, bame / vuon-demo)  simulated valves, configuration is volatile" << std::endl;
     static HttpExchange ex(gateway); std::string html;
     for (;;) { // one connection at a time, like the board
         pass();

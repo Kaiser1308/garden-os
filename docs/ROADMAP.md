@@ -15,7 +15,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); đã benchmark `cryptobench 10000` = `1616 ms` trên ESP32-D0WD-V3 @ 160 MHz (2026-12-20, commit `6146c46`; lưu ý `IsolatedHasher` timeout 3000 ms nên > ~18 000 vòng sẽ vượt timeout ở 160 MHz). Chưa thử HTTP login qua Wi-Fi thật | không |
 | #6 HTTP + LAN | P1 | Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng. 2026-12-04: trang web tại `/`, tên `garden.local`, lệnh `net` in địa chỉ IP, task mạng 16 KB stack, kết nối im lặng quá 100 ms bị bỏ khi có yêu cầu khác chờ; tất cả chỉ build, chưa chạy trên board | #5 (benchmark) cho nghiệm thu |
 | #7 Automation CRUD + system API | P1 | Phần lớn xong (2026-12-04), host test: lịch tưới thêm/sửa/xoá/chạy ngay, đặt giờ, thông tin máy, chi tiết log. Còn: chưa có cài đặt hệ thống nào ghi được; chưa chạy trên board thật | board thật (chủ sở hữu) |
-| #8 Event log bền + phục hồi mất điện | P1 | Log chỉ RAM; tầng lưu A/B giảm 6.144 byte RAM tĩnh (xem kết quả 2026-12-20 bên dưới) | #1, #2 cho nghiệm thu thực địa |
+| #8 Event log bền + phục hồi mất điện | P1 | Một phần: host SQLite 500 dòng và phân trang bền. ESP32 vẫn RAM, chưa có phân vùng log riêng | #1, #2 cho nghiệm thu thực địa |
 | #9 Operator dashboard | P1 | Một phần (2026-12-04): trang web tiếng Việt nằm trong firmware (`web/index.html`), test bằng trình duyệt với lõi firmware trên máy tính. CHƯA mở từ board thật qua Wi-Fi | #5, #6, board thật |
 | #10 Admin dashboard | P2 | Một phần (2026-12-04): sửa khu vực, van, lịch tưới, đặt giờ trên web. Chưa có: trang chẩn đoán, quản lý tài khoản/Wi-Fi | #9 |
 | #11 Velxio MCP | P2 | Đã đánh giá (2026-12-02, nhánh feat/11-velxio-mcp, xếp chồng trên #4): MCP chỉ qua stdio trong container; import nhận sai board, không có công cụ chạy/serial/pin, compile ESP32 qua MCP không có (core thiếu); dựng được `garden.vlx` hiển thị ESP32+2 relay+2 LED; `node simulation/mcp/run.mjs` + 8 test offline. Chưa thử Codex/Cursor, chưa thêm nút/RTC, chưa kiểm điện. Xem docs/SIMULATION.md | #4 |
@@ -345,3 +345,20 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 - Runner and circuit PASS, 35/35 with `node --test simulation/test/*.test.mjs`.
 - LED bench BLOCKED. No physical board access authorized.
 - Hydraulic BLOCKED. No physical testing authorized.
+
+## #8 — 2026-12-21, thử nghiệm nhật ký trên host
+
+[Thiết kế, giới hạn, lệnh chạy và phục hồi](HOST_JOURNAL.md). Không thay đổi firmware,
+bảng phân vùng, API hay chân. Kiểm tra riêng trên bản sao mã của #25 1a073ea,
+#32 905e94e, #34 05fa738 và #36 b104dc5 với phần bổ sung host. Bốn kiểm thử
+nhật ký và suite persist qua trên từng bản. Socket STOP #32 và config #36 qua.
+Khi tích hợp #32 giữ cả rearm mô phỏng và --test-stop trong script chạy web.
+Chưa kiểm thử một bản gộp tất cả. Ưu tiên bảo toàn NVS #25, STOP #32, ngân sách #34,
+sau đó đồng bộ revision #36. Còn thiếu vùng log được duyệt, kiểm thử mất điện thật,
+độ trễ STOP, độ mòn và bộ nhớ. #8 vẫn mở.
+
+- Host unit PASS 218 ca C++ và 4 ca nhật ký gồm socket với `sh tests/run.sh`.
+- ESP32 build PASS `pio run`, cả 160 và 240 MHz, RAM 78.808 B, flash 1.066.328 B.
+- Simulation PASS 15/15 qua `VELXIO_CONTAINER=velxio-houndshark VELXIO_PORT=3188 sh simulation/run.sh` (160 MHz, không chạy SQLite).
+- LED-bench BLOCKED chưa được phép.
+- Hydraulic BLOCKED chưa được phép.

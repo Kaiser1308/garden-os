@@ -179,5 +179,28 @@ int main() {
       assert(b.q.enqueue(zz, 5, TaskSource::Manual, 100, id) == Status::Ok); b.q.tick(5100);
       assert(log.size() == 1 && log.at(0)->type == EventType::TaskFinished && log.at(0)->status == (uint8_t)TaskStatus::Completed && log.at(0)->tsMs == 5100);
       PASS("task transitions are logged once, not per tick"); }
+    { Mem disk; char device[kIdLen], zone[kIdLen], schedule[kIdLen];
+      { Boot b(disk); disk.failKey = "cfg";
+        assert(b.m.createDevice(DeviceInput{"V", 0, true}, device) == Status::StorageError);
+        disk.failKey.clear(); } // only the allocated ID reached storage
+      { Boot b(disk);
+        assert(b.m.deviceCount() == 0);
+        assert(b.m.createDevice(DeviceInput{"V", 0, true}, device) == Status::Ok);
+        assert(strcmp(device, "dev_001") != 0);
+        assert(b.m.createZone(ZoneInput{"A", "", "", device, true, 10, 30, 120, 3}, zone) == Status::Ok);
+        assert(b.sc.add(ScheduleInput{zone, 0x7F, 360, 10, true}, schedule) == Status::Ok);
+        DurableBudgetStore store(disk); DailyBudget budget(store); budget.begin();
+        b.q.setBudget(&budget, &b.clk); uint32_t task;
+        assert(b.q.enqueue(zone, 10, TaskSource::Manual, 100, task) == Status::Ok);
+        assert(b.f.energize_ == 1 && budget.usedSec(zone) == 10); } // power loss while ON
+      { Boot b(disk); DurableBudgetStore store(disk); DailyBudget budget(store); budget.begin();
+        assert(b.sc.find(schedule) && b.m.findZone(zone) && budget.usedSec(zone) == 10);
+        b.q.setBudget(&budget, &b.clk); b.q.tick(101);
+        assert(!b.q.running() && !b.f.energize_);
+        disk.failKey = "bud"; uint32_t task;
+        assert(b.q.enqueue(zone, 10, TaskSource::Manual, 102, task) == Status::Ok);
+        assert(b.q.find(task) && b.q.find(task)->reason == StopReason::StorageFault);
+        assert(!b.q.running() && !b.f.energize_ && budget.usedSec(zone) == 10); }
+      PASS("partial setup and mid-task reboot keep IDs, schedule and reservation; failed budget blocks ON"); }
     printf("%d passed\n", count);
 }

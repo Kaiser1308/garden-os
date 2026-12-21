@@ -250,3 +250,12 @@ Earlier verification (6146c46 unless dated otherwise):
 - On-device bare-board serial smoke test (authorized by owner, 2026-12-20, commit 6146c46, env esp32dev LED-only on /dev/ttyUSB0, ESP32-D0WD-V3 rev v3.1, 4 MB Flash, 160 MHz): PASS — boot LOCKED outputs=OFF, WDT init=259 reconf=0 add=0 subscribed=1 armed=1 (no task-not-found error), GPIO34 fail-closed stop=1 latched=1, STACK_FREE_MIN 12688, time valid=0 state=no_device, CRYPTO selftest=PASS rng_source=READY rng=OK health=OK, cryptobench 10000 = 1616 ms, NVS CONFIG zones=2 devices=2 rev=5 persisted across reboot. Bare DevKit only: no external LEDs, STOP switch, DS3231, Wi-Fi/HTTP, relays or valves tested.
 - LED bench (wired LEDs + STOP switch + latency) / hydraulic: not performed
 - Web page in Chromium against the firmware core on a PC (simulation/web/ui.test.mjs, 2026-12-04): 7/7 PASS (not re-run in this audit; web/index.html unchanged; simulation/web/server.cpp compiled cleanly with -Wall -Wextra -Werror). Not served from a board.
+
+2026-12-21 #8 (Linux only, supersedes host totals above)
+sh tests/run.sh PASS: 218 C++ cases (persist 15) plus 4 Python journal tests.
+PASS partial first setup, reboot mid-task retains reservation and schedule, failed budget denies start.
+PASS SQLite rollback on process death, 500-row rotation, stable cursor, CRC/schema faults.
+PASS loopback STOP while writer locked and while socket full, no idle events.
+pio run PASS esp32dev and esp32dev_240_diag. No flash upload.
+LED bench BLOCKED. Hydraulic BLOCKED.
+Velxio PASS 15/15 esp32dev 160 MHz. Host journal tested separately.
