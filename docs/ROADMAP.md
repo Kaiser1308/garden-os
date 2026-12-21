@@ -6,6 +6,12 @@ Status 2026-12-02 (commit 01d4fda): M0–M3 host-tested; M4a/M4b safety + M5a/M5
 
 Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README, mục "Ma trận kiểm thử"). "Một phần" nghĩa là có code/host test nhưng tiêu chí chấp nhận của issue chưa đạt; issue vẫn mở.
 
+**Cập nhật #7 ngày 2026-12-21** thay cho trạng thái #7 trong bảng lịch sử bên dưới. Admin có thể đổi `device_name` qua `PUT /system/config` khi LOCKED. Tên mặc định là Garden OS. Tên và `config_revision` dùng cùng bản ghi A/B với thiết bị và khu vực. Bản ghi cũ đọc được và chỉ chuyển định dạng khi lưu. Firmware cũ không đọc được định dạng mới.
+
+Host PASS 219 ca, socket loopback PASS, hai bản dựng ESP32 PASS. Velxio 160 MHz PASS 15/15. Bàn LED và thủy lực BLOCKED. Lệnh chạy trong README. Kịch bản 07 kiểm tra tên mặc định qua hai lần reboot. Đổi tên, lỗi ghi và khôi phục tên tùy chỉnh được kiểm trên host. Không đổi chân, dây hay giới hạn an toàn.
+
+Còn mở #7 về thử LAN trên board, giao diện đổi tên và các cài đặt khác cần thống nhất. Lịch chỉ hỗ trợ một kích hoạt tuần, điều kiện tích hợp và một tác vụ tưới. #8 vẫn thiếu nhật ký bền, quy trình phục hồi, kiểm tra mất điện và đo độ trễ ghi flash thực tế.
+
 | Issue | Ưu tiên | Trạng thái | Bị chặn bởi |
 |---|---|---|---|
 | #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |

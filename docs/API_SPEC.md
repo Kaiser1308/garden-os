@@ -1,12 +1,12 @@
 # REST API contract V1 (implemented and host-tested; never served from a real board)
 
-Base `/api/v1`, HTTP JSON UTF-8 on trusted LAN, mDNS `garden.local` with IP fallback. snake_case, seconds, ISO8601. Resource and command APIs separated. No arbitrary GPIO endpoints. All mutations serialized via services. Proposed routes (35):
+Base `/api/v1`, HTTP JSON UTF-8 on trusted LAN, mDNS `garden.local` with IP fallback. snake_case, seconds, ISO8601. Resource and command APIs separated. No arbitrary GPIO endpoints. All mutations serialized via services. Routes:
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | /system/status | System mode, clock, connectivity, active task, queue, revision |
 | GET | /system/info | Firmware, board, heap, flash, uptime |
-| GET | /system/config | Fixed limits (read-only; there are no writable system settings yet) |
+| GET, PUT | /system/config | Read controller name, revision and fixed limits. Locked Admin may replace the name |
 | POST | /system/time | Set the DS3231 (admin, only while locked) |
 | POST | /system/pause | Pause automatic schedules |
 | POST | /system/resume | Enable schedules, no catch-up |
@@ -37,7 +37,15 @@ Success envelope: `{"success":true,"data":{},"error":null}`. Error envelope: `{"
 POST `/irrigation/start` body `{"zone_id":"zone_001","duration_sec":600,"request_id":"req_a8f912"}`. Return 202 with `data:{"task_id":"task_018","zone_id":"zone_001","status":"queued","duration_sec":600}`. Same request ID and payload within documented dedupe retention returns same result; same ID/different payload returns conflict. Do not promise durable deduplication across reboot until implemented. Client should never automatically replay a start across boot; expose boot ID. STOP should be idempotent. Invalid or expired requests must not energize outputs.
 
 ### Config changes
-POST/PUT/DELETE include expected config_revision (DELETE via header or query parameter, choose one documented approach); server assigns IDs and increments revision only after durable commit. Conflict returns REVISION_CONFLICT/current revision. Full update PUT semantics (not arbitrary merge) with documented schema. Refer to DATA_MODEL.md. Never allow writable runtime state from client.
+Device and zone creation uses POST without a revision precondition. The server assigns IDs. PUT requires `config_revision` in the body, DELETE in the query. Automations use their own revision as described below. Reload on conflict.
+
+#### Controller display name (#7)
+Both authenticated roles may GET `/system/config`. Admin may PUT exactly `{"device_name":"Vườn nhà","config_revision":5}` while locked. Use the revision just read. This replaces the only mutable field. The label is plain text for display, independent of mDNS, Wi-Fi and account names. Render it as text. Timezone, channels, GPIO, safety limits and runtime state cannot be written here.
+
+- JSON body up to 8192 bytes, one flat object, up to 12 fields, keys up to 23 bytes and decoded strings up to 71 bytes. Duplicate keys, nesting and invalid JSON return 400. Oversized bodies return 413. Missing, unknown or mistyped fields return 422. The label must be 1–31 UTF-8 bytes with at least one non-space byte and no C0/C1 controls or DEL. Use literal UTF-8 for supplementary characters. The parser rejects surrogate escapes.
+- Unauthenticated 401, Operator 403, ready 409 `NOT_LOCKED`, fault 409 `SAFETY_FAULT`. Stale revision returns 409 `REVISION_CONFLICT` with `data.config_revision`, even for the same label. Device and zone edits share this revision.
+- HTTP 200 returns the same data as GET including the committed name and revision. Unchanged name at current revision skips flash and preserves revision. A failed save returns 500 `STORAGE_ERROR` and keeps the current RAM snapshot. API response buffer is 4096 bytes including NUL. No response establishes physical flow.
+- The previous NVS config layout loads with `Garden OS` and its original revision. The next successful config change stores the extended record. Older firmware cannot read that format. A/B CRC fallback can recover a previous generation after a torn write. No downgrade or physical power-loss guarantee.
 
 ### Errors
 INVALID_PAYLOAD, INVALID_DURATION, ZONE_NOT_FOUND, ZONE_DISABLED, DEVICE_NOT_FOUND, DEVICE_IN_USE, INVALID_GPIO, DUPLICATE_TASK, QUEUE_FULL, DAILY_LIMIT_EXCEEDED, SYSTEM_LOCKED, CLOCK_INVALID, REVISION_CONFLICT, STORAGE_ERROR, UNAUTHORIZED, FORBIDDEN. Extend with documented codes for physical STOP, expired task, unsupported type.

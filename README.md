@@ -17,6 +17,20 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 **Việc tiếp theo:** chọn issue chưa bị chặn trong bảng thứ tự phụ thuộc ở `docs/ROADMAP.md` (mục "Issue map"). Không làm lại phần đã xong; không đọc các mục "Next sprint M2" cũ trong ROADMAP như việc hiện tại.
 
 ### Ma trận kiểm thử (báo riêng từng dòng, PASS / FAIL / BLOCKED)
+Kết quả riêng của #7 ngày 2026-12-21 trên master `b17907f`, giữ LED-only.
+
+| Loại | Lệnh | Kết quả |
+|---|---|---|
+| Host unit | `sh tests/run.sh` | PASS 219 ca trong 13 bộ |
+| HTTP loopback | `python3 tests/config_socket.py` | PASS đổi tên khi LOCKED, quyền Admin, xung đột phiên bản |
+| ESP32 160 MHz | `pio run -e esp32dev` | PASS RAM 78.872 B, flash 1.067.416 B |
+| ESP32 240 MHz chẩn đoán | `pio run -e esp32dev_240_diag` | PASS build |
+| Velxio 160 MHz | `VELXIO_CONTAINER=velxio-hafgufa VELXIO_PORT=3097 sh simulation/run.sh` | PASS 15/15 |
+| Bàn LED | Chưa nạp board | BLOCKED |
+| Thủy lực | Chưa thử | BLOCKED |
+
+Kết quả các lần kiểm tra trước theo từng phiên bản
+
 | Loại | Lệnh | Kết quả (xem ngày/phiên bản từng dòng) | Ghi chú |
 |---|---|---|---|
 | Host unit | `sh tests/run.sh` | **PASS 217 case / 13 suite** (11 engine, 26 config, 33 tasks, 21 budget, 26 safety, 22 storage, 14 persist, 23 api, 8 http, 9 crypto, 8 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
