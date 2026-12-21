@@ -211,3 +211,30 @@ test('NEGATIVE: attach-rtc after boot, or with an unknown part, fails the scenar
     assert.equal(r.status, 'FAIL'); assert.match(r.reason, /attach-rtc/);
   }
 });
+
+test('crash retains late dump before teardown without resuming the scenario', async () => {
+  const sent = [];
+  const waits = [];
+  let handlers;
+  const result = await runScenario({
+    name: 'panic', firmwareB64: 'AA==',
+    steps: [{ op: 'wait-serial', arg: 'ready' }, { op: 'write-serial', arg: 'unlock\n' }],
+    connect: fake(({ msg, h }) => {
+      handlers = h;
+      sent.push(msg.type);
+      if (msg.type === 'start_esp32') h.onMessage({ type: 'system', data: { event: 'crash' } });
+    }),
+    sleep: async ms => {
+      waits.push(ms);
+      assert.deepEqual(sent, ['start_esp32']);
+      serial(handlers, 'PC: 40080000\nready');
+      handlers.onMessage({ type: 'system', data: { event: 'crash' } });
+      handlers.onClose();
+    },
+  });
+  assert.equal(result.status, 'FAIL');
+  assert.match(result.reason, /crash/);
+  assert.deepEqual(waits, [5000]);
+  assert.equal(result.serial, 'PC: 40080000\nready');
+  assert.deepEqual(sent, ['start_esp32', 'stop_esp32']);
+});
