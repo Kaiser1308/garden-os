@@ -3,7 +3,7 @@
 
 - Host unit PASS `sh tests/run.sh` (228 dòng PASS), runner 35/35.
 - ESP32 build PASS `pio run` cho esp32dev và esp32dev_240_diag.
-- Simulation đang chạy riêng bằng `VELXIO_CONTAINER=velxio-815 VELXIO_PORT=3195 sh simulation/run.sh`.
+- Simulation PASS 15/15 trên esp32dev 160 MHz tại 752862c bằng `VELXIO_CONTAINER=velxio-815 VELXIO_PORT=3195 sh simulation/run.sh`.
 - Bàn LED BLOCKED, chưa được duyệt.
 - Thủy lực BLOCKED, chưa được duyệt.
 
