@@ -9,8 +9,11 @@ namespace garden {
 template<class Mutex>
 class StopCutoff final : public Output, public StopSampler, public SoftwareCutoff {
 public:
-    StopCutoff(Output& pins, StopSampler& input, uint32_t (*now)() = nullptr, SerialRx* rx = nullptr)
-        : pins_(pins), input_(input), now_(now), rx_(rx) {}
+    StopCutoff(Output& pins, StopSampler& input, uint32_t (*now)() = nullptr)
+        : pins_(pins), input_(input), now_(now) {}
+
+    // Bind once before starting any tasks.
+    void attachRx(SerialRx& rx) { rx_ = &rx; }
 
     uint64_t commandGeneration() const override {
         std::lock_guard<Mutex> guard(mutex_);
@@ -93,7 +96,7 @@ private:
     Output& pins_;
     StopSampler& input_;
     uint32_t (*now_)();
-    SerialRx* rx_;
+    SerialRx* rx_ = nullptr;
     uint32_t start_ = 0, duration_ = 0, holds_ = 0;
     uint64_t generation_ = 1;
     bool pending_ = false, physicalBlocked_ = false;

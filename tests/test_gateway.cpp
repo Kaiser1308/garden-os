@@ -32,19 +32,24 @@ struct Hash : PasswordHasher { TLock* l = nullptr; CryptoResult mode = CryptoRes
         for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } return CryptoResult::Ok; } };
 
 struct FakeRx : SerialRx {
-    std::string data;
-    size_t available() override { return data.size(); }
-    int readByte() override {
-        if (data.empty()) return -1;
-        int c = data.front();
-        data.erase(0, 1);
-        return c;
+    using SerialRx::SerialRx;
+    std::string data, stash;
+    bool error = false;
+    int readBytes(char* bytes, int capacity) override {
+        if (error) return -1;
+        int n = 0;
+        while (n < capacity) {
+            if (data.empty()) data.swap(stash); // IDF exposes stash on read
+            if (data.empty()) break;
+            bytes[n++] = data.front();
+            data.erase(0, 1);
+        }
+        return n;
     }
 };
 
 struct Env {
-    FakeRx rx;
-    Fake f; Pin pin; StopCutoff<std::mutex> cutoff{f, pin, [] { return clockMs; }, &rx};
+    Fake f; Pin pin; StopCutoff<std::mutex> cutoff{f, pin, [] { return clockMs; }};
     DebouncedStop stop{cutoff, [] { return clockMs; }};
     IrrigationEngine e{cutoff}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st}; TaskManager q{m, e}; LStore ls; Wdt wdt;
     SafetySupervisor sup{e, q, ls, stop, wdt}; EventLog log; Hash hh; Rng rng; AuthService auth{hh, rng, 2000}; ApiService api{m, q, sup, log, auth, rng};
@@ -221,8 +226,11 @@ static void unreadRecovery() {
         queuePair(x);
         SerialInbox inbox(x.cutoff);
         SerialInbox::Message msg;
-        auto drain = [&] { while (x.rx.pump(x.cutoff, inbox)) {} };
-        x.rx.data = std::string(35, '\n') + "rearm\nunlock\na 1\n";
+        FakeRx rx(x.cutoff, inbox);
+        x.cutoff.attachRx(rx);
+        auto drain = [&] { while (rx.pump()) {} };
+        rx.data = std::string(256, '\n');
+        rx.stash = "rearm\nunlock\na 1\n";
         if (physical) {
             x.pin.high = false;
             x.cutoff.monitor();
@@ -233,22 +241,22 @@ static void unreadRecovery() {
             clockMs += kStopReleaseMs - 1;
             x.sup.enforceStop(clockMs);
             assert(!x.cutoff.commandGeneration());
-            x.rx.data += "rea";
+            rx.stash += "rea";
             x.sup.enforceStop(++clockMs);
         } else {
-            x.rx.data += "rea";
+            rx.stash += "rea";
             ApiResponse r;
             assert(x.call("POST", "/api/v1/system/stop", "{}", token, r) == 200);
         }
         assert(x.cutoff.commandGeneration());
-        x.rx.data += "rm\n";
+        rx.data += "rm\n";
         drain();
         for (int i = 0; i < 4; ++i) {
             assert(inbox.take(msg) && msg.stale && !msg.text[0]);
             x.q.tick(++clockMs);
             assert(x.f.edges == 1 && x.f.allInactive() && !x.q.running() && !x.q.queuedCount());
         }
-        x.rx.data = "rearm\nunlock\na 1\n";
+        rx.data = "rearm\nunlock\na 1\n";
         drain();
         assert(inbox.take(msg) && !strcmp(msg.text, "rearm") && x.sup.rearm(clockMs) == Status::Ok);
         assert(inbox.take(msg) && !strcmp(msg.text, "unlock") && x.sup.unlock(clockMs) == Status::Ok);
@@ -256,10 +264,17 @@ static void unreadRecovery() {
         assert(inbox.take(msg) && !strcmp(msg.text, "a 1"));
         assert(x.q.enqueue(x.m.zoneAt(0)->id, 1, TaskSource::Manual, clockMs, id) == Status::Ok);
         assert(x.f.edges == 2);
-        x.rx.data = "stop\n!\n";
+        rx.data = "rearm\n";
+        rx.error = true;
         x.cutoff.hold();
         x.cutoff.release();
+        rx.error = false;
         drain();
+        assert(inbox.take(msg) && msg.stale);
+        rx.data = std::string(256, '\n');
+        rx.stash = std::string(121, '\n') + "stop\n!\n";
+        x.cutoff.hold();
+        x.cutoff.release();
         assert(inbox.take(msg) && msg.stop && msg.emergency);
         PASS(physical ? "unread RX through GPIO debounce" : "unread RX through authenticated HTTP STOP");
     }

@@ -56,18 +56,7 @@ private:
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
 };
 GpioStopSampler stopSampler;
-// UART0 on esp32dev. Bypass the Arduino TX mutex on the safety path.
-class ConsoleRx final : public SerialRx {
-    size_t available() override {
-        size_t n = 0;
-        return uart_get_buffered_data_len(UART_NUM_0, &n) == ESP_OK ? n : SIZE_MAX;
-    }
-    int readByte() override {
-        uint8_t c;
-        return uart_read_bytes(UART_NUM_0, &c, 1, 0) == 1 ? c : -1;
-    }
-} consoleRx;
-StopCutoff<PinMutex> output(leds, stopSampler, []() -> uint32_t { return millis(); }, &consoleRx);
+StopCutoff<PinMutex> output(leds, stopSampler, []() -> uint32_t { return millis(); });
 IrrigationEngine engine(output);
 
 void monitorStop(void*) {
@@ -110,10 +99,17 @@ TaskWatchdog watchdog;
 EventLog events;
 SafetySupervisor safety(engine, tasks, lockStore, stopInput, watchdog, &budget);
 SerialInbox inbox(output);
+// UART0 on esp32dev. Bypass the Arduino TX mutex on the safety path.
+class ConsoleRx final : public SerialRx {
+public:
+    using SerialRx::SerialRx;
+    int readBytes(char* bytes, int capacity) override {
+        return uart_read_bytes(UART_NUM_0, bytes, capacity, 0);
+    }
+} consoleRx(output, inbox);
 void readSerial(void*) {
     for (;;) {
-        for (unsigned i = 0; i < 32; ++i)
-            if (!consoleRx.pump(output, inbox)) break;
+        consoleRx.pump();
         vTaskDelay(1);
     }
 }
@@ -385,6 +381,7 @@ void setup() {
     leds.begin(); engine.begin();
     Serial.setTxBufferSize(512); // enough headroom for boot diagnostics so say() stays non-blocking without dropping WDT line
     Serial.begin(115200);
+    output.attachRx(consoleRx);
     say("GARDEN_OS_BOOT state=LOCKED outputs=OFF"); // simulation scenarios key on this line
     const esp_task_wdt_config_t wcfg = {kWatchdogSeconds * 1000u, 0, true}; // timeout_ms, idle_core_mask, panic -> reset -> boots LOCKED
     const esp_err_t initRc = esp_task_wdt_init(&wcfg);
