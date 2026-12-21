@@ -144,7 +144,7 @@ Nguồn sự thật cho GPIO là `channelGpio()` trong `src/Config.cpp` và `pin
 | 12_physical_stop | mở contact GPIO34 khi đang tưới: chân 25/26 = 0, `unlock` = STOP_ACTIVE, đóng lại vẫn STOP_ACTIVE, `rearm` rồi `unlock` OK, không tự chạy lại |
 | 13_stop_held_at_boot | boot với GPIO34 LOW (contact mở/đứt dây): fail-closed, `unlock` = STOP_ACTIVE, `stop=1 latched=1`, chân 25/26 = 0 |
 | 14_no_rtc_refused | không có RTC: `a 5` = CLOCK_INVALID; `bench on` cho bật tay; sau `reboot` lại bị từ chối |
-| 15_rtc_time_and_daily_limit | có RTC: đặt giờ, 9 lượt A và 1 lượt B × 60 s, reboot giữa lượt B. A bị chặn, chỉnh lùi một ngày vẫn chặn B, sang ngày mới B chạy được |
+| 15_rtc_time_and_daily_limit | có RTC: đặt giờ, 9 lượt A và 1 lượt B × 60 s, reboot giữa lượt B. A bị chặn, chỉnh lùi một ngày vẫn chặn B, đặt giờ tiến sang ngày mới vẫn chặn B |
 
 Độ trễ dừng: runner ghi từ lúc gửi `stop`/`!` tới lúc GPIO xuống LOW (thời gian của đồng hồ emulator + WebSocket, ~7–9 ms trong lần chạy 2026-12-02) vào `report.json`; giới hạn kiểm tra 1500 ms (`MAX_STOP_LATENCY_MS`). Đây là số mô phỏng, KHÔNG phải độ trễ lệnh→GPIO→relay thật (cần bàn thử, Issue #1/#14).
 
