@@ -1,6 +1,6 @@
 #pragma once
 #include "StopDebounce.h"
-#include <mutex>
+#include "SerialRx.h"
 
 namespace garden {
 // The monitor may only turn outputs OFF. Serialize the sample and GPIO writes
@@ -9,17 +9,21 @@ namespace garden {
 template<class Mutex>
 class StopCutoff final : public Output, public StopSampler, public SoftwareCutoff {
 public:
-    StopCutoff(Output& pins, StopSampler& input, uint32_t (*now)() = nullptr)
-        : pins_(pins), input_(input), now_(now) {}
+    StopCutoff(Output& pins, StopSampler& input, uint32_t (*now)() = nullptr, SerialRx* rx = nullptr)
+        : pins_(pins), input_(input), now_(now), rx_(rx) {}
 
     uint64_t commandGeneration() const override {
         std::lock_guard<Mutex> guard(mutex_);
         return holds_ || physicalBlocked_ ? 0 : generation_;
     }
     void released() override {
-        std::lock_guard<Mutex> guard(mutex_);
-        // The monitor may have caught another LOW since the HIGH sample.
-        if (!pending_) physicalBlocked_ = false;
+        auto finish = [this] {
+            std::lock_guard<Mutex> guard(mutex_);
+            // The monitor may have caught another LOW since the HIGH sample.
+            if (!pending_) physicalBlocked_ = false;
+        };
+        if (rx_) rx_->fence(finish);
+        else finish();
     }
 
     // One hold per in-flight STOP. Neither engine cleanup nor physical
@@ -31,8 +35,12 @@ public:
         off();
     }
     void release() override {
-        std::lock_guard<Mutex> guard(mutex_);
-        if (holds_) --holds_;
+        auto finish = [this] {
+            std::lock_guard<Mutex> guard(mutex_);
+            if (holds_) --holds_;
+        };
+        if (rx_) rx_->fence(finish);
+        else finish();
     }
 
     void monitor() {
@@ -85,6 +93,7 @@ private:
     Output& pins_;
     StopSampler& input_;
     uint32_t (*now_)();
+    SerialRx* rx_;
     uint32_t start_ = 0, duration_ = 0, holds_ = 0;
     uint64_t generation_ = 1;
     bool pending_ = false, physicalBlocked_ = false;

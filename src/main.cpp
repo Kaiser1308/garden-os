@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <driver/gpio.h>
+#include <driver/uart.h>
 #include <string.h>
 #include <esp_task_wdt.h>
 #include "IrrigationEngine.h"
@@ -55,7 +56,18 @@ private:
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
 };
 GpioStopSampler stopSampler;
-StopCutoff<PinMutex> output(leds, stopSampler, []() -> uint32_t { return millis(); });
+// UART0 on esp32dev. Bypass the Arduino TX mutex on the safety path.
+class ConsoleRx final : public SerialRx {
+    size_t available() override {
+        size_t n = 0;
+        return uart_get_buffered_data_len(UART_NUM_0, &n) == ESP_OK ? n : SIZE_MAX;
+    }
+    int readByte() override {
+        uint8_t c;
+        return uart_read_bytes(UART_NUM_0, &c, 1, 0) == 1 ? c : -1;
+    }
+} consoleRx;
+StopCutoff<PinMutex> output(leds, stopSampler, []() -> uint32_t { return millis(); }, &consoleRx);
 IrrigationEngine engine(output);
 
 void monitorStop(void*) {
@@ -100,11 +112,8 @@ SafetySupervisor safety(engine, tasks, lockStore, stopInput, watchdog, &budget);
 SerialInbox inbox(output);
 void readSerial(void*) {
     for (;;) {
-        for (unsigned i = 0; i < 32 && Serial.available(); ++i) {
-            const uint64_t generation = output.commandGeneration();
-            int c = Serial.read();
-            if (c >= 0) inbox.feed(static_cast<char>(c), generation);
-        }
+        for (unsigned i = 0; i < 32; ++i)
+            if (!consoleRx.pump(output, inbox)) break;
         vTaskDelay(1);
     }
 }

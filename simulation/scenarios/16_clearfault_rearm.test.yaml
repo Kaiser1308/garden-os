@@ -20,8 +20,9 @@ steps:
       name: '34'
       value: 1
   - delay: 500ms
-  - write-serial: "rm\n"
+  - write-serial: "rm\nstatus\n"
   - wait-serial: 'STOP_ACTIVE stale'
+  - wait-serial: 'stop=0 latched=1'
   - write-serial: "unlock\n"
   - wait-serial: 'STOP_ACTIVE'
   - write-serial: "clearfault\n"
