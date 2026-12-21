@@ -8,7 +8,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 
 | Issue | Ưu tiên | Trạng thái | Bị chặn bởi |
 |---|---|---|---|
-| #1 STOP vật lý, watchdog, interlock | P0 | Một phần. Tác vụ riêng tắt LED khi hết hạn, GPIO34 hoặc STOP USB/HTTP hợp lệ ngay cả khi khóa chung bận. USB loại lệnh cũ qua STOP và cửa sổ nhả. Sau boot và STOP vật lý bắt buộc `rearm` trước `unlock`. Lỗi khởi tạo cần kiểm tra lại khi boot. `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
+| #1 STOP vật lý, watchdog, interlock | P0 | Một phần. Tác vụ riêng tắt LED khi hết hạn, GPIO34 hoặc STOP USB/HTTP hợp lệ ngay cả khi khóa chung bận. USB loại lệnh cũ qua STOP và cửa sổ nhả, kể cả dữ liệu tồn trong driver UART0. Sau boot và STOP vật lý bắt buộc `rearm` trước `unlock`. Lỗi khởi tạo cần kiểm tra lại khi boot. `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
 | #2 DS3231/NTP + ngân sách ngày bền | P0 | Một phần (2026-12-03): DS3231 (đặt giờ qua USB) và giới hạn ngày bền đã gắn trong firmware; host test + mô phỏng 15/15. Thiết kế: `docs/superpowers/specs/2026-12-03-rtc-daily-budget-design.md`. NTP để sau. CHƯA chạy trên DS3231/board thật; chưa có giới hạn tổng mọi vùng; phải đặt giới hạn thật cho từng vùng trước khi dùng nước, và bỏ `bench on` cùng lúc với chặn LED | board thật (chủ sở hữu) |
 | #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 đã đóng; hai mục còn lại chuyển sang #14 | #14 |
 | #4 Runner Velxio + cổng CI | P1 | Đã đóng (2026-12-03): ảnh ghim digest, loopback, bất biến liên tục, PASS/FAIL/BLOCKED + report.json; chủ sở hữu xác nhận đã huỷ token Wokwi. CHƯA kiểm: chạy lại hoàn toàn offline; job mô phỏng `workflow_dispatch` chưa từng chạy trên GitHub | không |
@@ -23,7 +23,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Một phần: bản nháp mạch 12V hai van có bảng từng dây (2026-12-04, `docs/VALVE_WIRING.md`), chưa lắp, chưa chọn van/nguồn | số đo/ảnh từ chủ sở hữu |
 | #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
-| #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Đếm cạnh bật khi còn lệnh USB cũ, lúc ghi flash và chờ khóa trên host. Velxio bắt cạnh lên sau STOP, chưa tạo được hàng đợi qua serial, chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
+| #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Đếm cạnh bật khi RX chưa đọc, khi còn lệnh USB cũ, lúc ghi flash và chờ khóa trên host. Velxio bắt cạnh lên sau STOP, chưa tạo được hàng đợi qua serial, chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
 | #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: chưa kiểm mất điện thật, chưa có API lịch | #7, #8 cho phần còn lại |
 | #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Đã sửa (2026-12-03), host test: lịch được lưu lại sau khi đổi zone; lúc boot, lịch của zone đã xoá bị bỏ và lịch vượt max bị tắt thay vì fault. Giới hạn: nếu mọi lần lưu lịch đều lỗi trong khi hạ rồi nâng lại max, lịch có thể bật lại sau reboot. Chưa thử mất điện thật | #7, #8 cho phần còn lại |
 | #19 request_id gửi lại có thể tưới lần hai | P1 | Đã sửa (2026-12-03), host test: trả 409 `REQUEST_ALREADY_PROCESSED`. Chỉ nhớ 8 mã gần nhất, mất khi reboot (docs/API_SPEC.md) | không |
@@ -452,3 +452,26 @@ Host PASS 231/231, socket STOP PASS, runner và MCP PASS 36/36. Cả hai
 cấu hình `pio run` PASS. Velxio esp32dev PASS 16/16, ca 16 nhận
 `STOP_ACTIVE stale` khi nối `rea` trước LOW với `rm` sau nhả. Xem
 README và TEST_RESULTS.txt để chạy lại. Mô phỏng không có HTTP.
+
+## #1, #16 — Dữ liệu UART0 còn trong driver khi STOP
+
+Trên PR #31 (`1de3a46`), A chạy và B chờ. Để nguyên `rearm`, `unlock`, `a 1` trong RX, chỉ đọc sau HTTP STOP 200 hoặc sau GPIO34 HIGH đủ 50 ms. Không gửi thêm byte. Host ghi hai cạnh bật và A chạy lại vì lúc đọc mới gắn thế hệ. Sau sửa chỉ còn cạnh khởi chạy đầu, cả hai tắt và hàng chờ rỗng. Kết quả giống nhau trên bản tích hợp cục bộ có #24–31.
+
+[Grbl](https://github.com/gnea/grbl/blob/master/grbl/serial.c) bỏ dữ liệu bằng cách dịch đuôi hàng đợi. Cách đó ở đây có thể mất `!` hoặc `stop`. [Arduino-ESP32](https://github.com/espressif/arduino-esp32/blob/3.3.12/cores/esp32/esp32-hal-uart.c) đếm byte khả dụng nhưng [ESP-IDF 5.5.5](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_driver_uart/src/uart.c) còn giữ một lô khi vòng RX đầy. Dùng uart_read_bytes với thời gian chờ bằng 0. Khi nhả chặn, khóa riêng RX bao trùm việc chuyển thế hệ sang trạng thái cho phép và xử lý dữ liệu tồn. Nhả khóa chân trước khi đọc. Đường tắt khẩn không đợi khóa RX. Giữ thế hệ 0 cho dữ liệu tồn, kể cả dòng chưa hết, vẫn nhận STOP. Nếu lỗi đọc thì tiếp tục chặn lệnh điều khiển đến khi đọc cạn.
+
+Tối đa 12 lượt × 32 byte khi nhả, ứng với [vòng mặc định 256 byte](https://github.com/espressif/arduino-esp32/blob/3.3.12/cores/esp32/HardwareSerial.cpp) và tối đa 128 byte lưu tạm trên esp32dev. Đánh giá lại nếu đổi driver, kích thước vòng hay SoC. Byte đến đồng thời có thể bị từ chối, lệnh mới sau ranh giới không cần khoảng chờ bổ sung. Vẫn có giới hạn inbox bốn dòng. Không xác định tuổi byte chưa công bố từ ISR, FIFO phần cứng, cầu USB hoặc máy gửi. Không bảo đảm khi mất byte do tràn. Chưa đo độ trễ hay stack USB và monitor trên bo. Giữ LED-only và sơ đồ chân.
+
+Ca host dùng đồng hồ giả ở 49/50 ms, vòng đầy, vùng tạm, dòng dở, lỗi đọc và khôi phục mới. Ca Velxio 16 kiểm tra thêm `status` vẫn báo chốt sau dòng dở. Không dùng mô phỏng để suy ra tuổi byte hoặc kết quả Wi-Fi.
+
+Kết quả trên mã 5d1a641 và ca 16 ở 56c507d. Lần chạy trung gian dừng vì kỳ vọng sai `stop=0`. Cả hai trường trạng thái đều báo chốt cho tới khi rearm.
+
+- Host unit PASS 233/233 trên nhánh, 241/241 trên bản tích hợp cục bộ, `sh tests/run.sh`.
+- Socket PASS `sh simulation/web/run.sh --test-stop`, tích hợp PASS `sh tests/socket.sh`, trace và Chromium.
+- Runner và MCP PASS 36/36 trên nhánh, 37/37 tích hợp, `node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs`.
+- ESP32 build esp32dev PASS trên cả hai cây, `pio run`.
+- ESP32 build esp32dev_240_diag PASS trên cả hai cây, `pio run`.
+- Velxio esp32dev PASS 16/16, `VELXIO_CONTAINER=velxio-dace24 VELXIO_PORT=3094 sh simulation/run.sh`. Bản tích hợp PASS 16/16 với velxio-issue1 cổng 3081.
+- Bàn LED BLOCKED, chưa có phép đo trên bo.
+- Thủy lực BLOCKED, chưa có phép thử van.
+
+Bản tích hợp được chạy từ bản sao chỉ mục không có .git nên báo cáo ghi unknown/dirty. Đã đối chiếu bản vá, mã băm ảnh flash, firmware.factory.bin và 16 log trên từng cây.
