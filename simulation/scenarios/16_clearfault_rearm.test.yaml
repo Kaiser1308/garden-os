@@ -22,7 +22,7 @@ steps:
   - delay: 500ms
   - write-serial: "rm\nstatus\n"
   - wait-serial: 'STOP_ACTIVE stale'
-  - wait-serial: 'stop=0 latched=1'
+  - wait-serial: 'stop=1 latched=1'
   - write-serial: "unlock\n"
   - wait-serial: 'STOP_ACTIVE'
   - write-serial: "clearfault\n"
