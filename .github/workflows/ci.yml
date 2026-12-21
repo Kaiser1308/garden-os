@@ -26,6 +26,8 @@ jobs:
         with: { node-version: '22' }
       - name: Simulation runner self-test (fake emulator, negative tests)
         run: node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs
+      - name: Controller config over loopback HTTP
+        run: python3 tests/config_socket.py
   firmware-build:
     runs-on: ubuntu-latest
     steps:

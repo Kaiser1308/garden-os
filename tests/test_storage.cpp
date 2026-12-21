@@ -24,10 +24,17 @@ static int count = 0;
 int main() {
     { Mem s; Fake f; IrrigationEngine e(f); e.begin(); MemoryIdAllocator ids;
       RedundantRecord old(s, "cfg", 0x47434647u);
-      ConfigState seed{}; seed.revision = 7;
+      struct LegacyConfig {
+          DeviceConfig devices[kMaxDevices]; uint8_t deviceCount;
+          ZoneConfig zones[kMaxZones]; uint8_t zoneCount;
+          uint32_t revision;
+      };
+      LegacyConfig seed{}; seed.revision = 7;
+      seed.devices[0] = DeviceConfig{"dev_001", "Van", 0, true}; seed.deviceCount = 1;
+      seed.zones[0] = ZoneConfig{"zone_001", "Khu", "", "", "dev_001", true, 5, 10, 20, 1}; seed.zoneCount = 1;
+      static_assert(sizeof seed == offsetof(ConfigState, deviceName), "legacy snapshot layout changed");
       const auto* bytes = reinterpret_cast<const uint8_t*>(&seed);
-      const size_t legacySize = offsetof(ConfigState, deviceName);
-      assert(old.save(bytes, legacySize));
+      assert(old.save(bytes, sizeof seed));
       DurableConfigStorage ds(s); ConfigManager m(e, ids, ds); ConfigState loaded;
       assert(ds.load(loaded) == LoadResult::Ok && m.restore(loaded) == Status::Ok);
       assert(m.revision() == 7 && !strcmp(m.deviceName(), "Garden OS"));
@@ -37,13 +44,17 @@ int main() {
       DurableConfigStorage reboot(s); ConfigManager after(e, ids, reboot);
       assert(reboot.load(loaded) == LoadResult::Ok && after.restore(loaded) == Status::Ok);
       assert(!strcmp(after.deviceName(), "Vườn") && after.revision() == 8);
+      assert(after.findZone("zone_001") && after.channelOfZone(*after.findZone("zone_001")) == 0);
+      strcpy(loaded.zones[0].deviceId, "dev_999");
+      assert(after.restore(loaded) == Status::DeviceNotFound);
+      strcpy(loaded.zones[0].deviceId, "dev_001");
       assert(after.renameController("Vườn", 8) == Status::Ok && after.revision() == 8);
       memset(loaded.deviceName, 'x', sizeof loaded.deviceName);
       assert(after.restore(loaded) == Status::InvalidPayload);
       s.tearAfter = -1;
       RedundantRecord malformed(s, "cfg", 0x47434647u);
-      assert(malformed.save(bytes, legacySize + 1));
-      assert(reboot.load(loaded) == LoadResult::Corrupt && !reboot.save(seed));
+      assert(malformed.save(reinterpret_cast<const uint8_t*>(&loaded), sizeof seed + 1));
+      assert(reboot.load(loaded) == LoadResult::Corrupt && !reboot.save(loaded));
       PASS("legacy config defaults, rename survives torn next write, malformed sizes and names refused"); }
     { assert(crc32(reinterpret_cast<const uint8_t*>("123456789"), 9) == 0xCBF43926u); PASS("crc32 known vector"); }
     {
