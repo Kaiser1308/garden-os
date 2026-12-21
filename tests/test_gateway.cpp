@@ -195,7 +195,46 @@ static void overlappingStops() {
     PASS("overlapping software stops cannot clear each other or bypass physical rearm");
 }
 
+static void staleRecovery() {
+    bool failed=false;
+    for(bool physical:{false,true}){
+        clockMs=1000;
+        Env x([] {return clockMs;});
+        assert(provisionUser(x.auth,x.hh,x.lk,"user","correct-horse",Role::Operator)==Status::Ok);
+        char token[33]; Role role;
+        assert(x.auth.login("user","correct-horse",clockMs,token,role)==Status::Ok);
+        queuePair(x);
+        SerialInbox inbox(x.cutoff);
+        for(char c:std::string(physical?"status\nrearm\nunlock\na 1\n":"unlock\na 1\n")) inbox.feed(c);
+        if(physical){
+            x.pin.high=false; x.cutoff.monitor(); x.sup.poll(clockMs);
+            SerialInbox::Message status; assert(inbox.take(status));
+            x.pin.high=true; x.sup.enforceStop(++clockMs);
+            clockMs+=51;
+        }else{
+            ApiResponse r; assert(x.call("POST","/api/v1/system/stop","{}",token,r)==200);
+        }
+        assert(x.f.allInactive() && x.e.state()==State::Locked);
+        SerialInbox::Message msg;
+        for(int i=0;i<4;++i){
+            x.sup.poll(++clockMs);
+            if(!inbox.take(msg)) break;
+            if(!strcmp(msg.text,"rearm")) x.sup.rearm(clockMs);
+            if(!strcmp(msg.text,"unlock")) x.sup.unlock(clockMs);
+            if(!strcmp(msg.text,"a 1") && !x.sup.stopActive() && x.e.state()!=State::Locked){
+                uint32_t id; x.q.enqueue(x.m.zoneAt(0)->id,1,TaskSource::Manual,clockMs,id);
+            }
+            x.q.tick(clockMs); x.sup.enforceStop(clockMs); x.q.tick(clockMs);
+        }
+        printf("%s STOP, no new input: edges=%d on=%d\n",physical?"GPIO":"HTTP",x.f.edges,x.f.on[0]);
+        failed |= x.f.edges != 1 || !x.f.allInactive() || x.q.queuedCount() || x.e.state() != State::Locked;
+    }
+    assert(!failed);
+    PASS("HTTP and GPIO STOP invalidate buffered USB recovery without any rising edge");
+}
+
 int main() {
+    staleRecovery();
     overlappingStops();
     stalledWrite(false);
     stalledWrite(true);
