@@ -21,6 +21,18 @@ bool ctEqual(const uint8_t* a, const uint8_t* b, size_t n) { uint8_t d = 0; for 
 bool ctEqualStr(const char* a, const char* b, size_t n) { return ctEqual(reinterpret_cast<const uint8_t*>(a), reinterpret_cast<const uint8_t*>(b), n); }
 }
 
+bool AuthService::hasAdmin() const {
+    for (size_t i = 0; i < userCount_; ++i)
+        if (users_[i].role == static_cast<uint8_t>(Role::Admin)) return true;
+    return false;
+}
+
+bool AuthService::canAppend(Role role) const {
+    if (userCount_ < kMaxUsers - 1) return true;
+    if (userCount_ == kMaxUsers - 1) return role == Role::Admin || hasAdmin();
+    return userCount_ == kMaxUsers && role == Role::Admin && !hasAdmin();
+}
+
 bool AuthService::persist() {
     if (!store_) return true;
     static AuthState s; memset(&s, 0, sizeof s); s.count = static_cast<uint32_t>(userCount_);
@@ -29,18 +41,18 @@ bool AuthService::persist() {
 }
 
 Status AuthService::addUserPrepare(const char* name, const char* password, Role role, uint8_t (&salt)[16], uint32_t& iterations) {
-    if (!validUserName(name) || !validPassword(password) || role == Role::None) return Status::InvalidPayload;
+    if (!validUserName(name) || (role != Role::Operator && role != Role::Admin) || !validPassword(password)) return Status::InvalidPayload;
     for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
-    if (userCount_ >= kMaxUsers) return Status::LimitReached;
+    if (!canAppend(role)) return Status::LimitReached;
     if (!rng_.fill(salt, 16)) return Status::StorageError;
     iterations = iterations_;
     return Status::Ok;
 }
 
 Status AuthService::addUserFinish(const char* name, Role role, const uint8_t (&salt)[16], uint32_t iterations, const uint8_t (&hash)[32]) {
-    if (!validUserName(name) || role == Role::None || iterations < kPbkdf2MinIterations || iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
+    if (!validUserName(name) || (role != Role::Operator && role != Role::Admin) || iterations < kPbkdf2MinIterations || iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
     for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
-    if (userCount_ >= kMaxUsers) return Status::LimitReached;
+    if (!canAppend(role)) return Status::LimitReached;
     User& u = users_[userCount_];
     memset(&u, 0, sizeof u);
     strcpy(u.name, name); u.role = static_cast<uint8_t>(role); u.version = 1; u.iterations = iterations;
@@ -61,15 +73,25 @@ Status AuthService::addUser(const char* name, const char* password, Role role) {
     return s;
 }
 
-Status AuthService::restore(const AuthState& s) {
-    if (s.count > kMaxUsers) return Status::InvalidPayload;
+bool AuthService::validSnapshot(const AuthState& s) {
+    if (s.count > kAuthCapacity) return false;
+    if (s.count == kAuthCapacity) {
+        for (size_t i = 0; i < kMaxUsers; ++i)
+            if (s.users[i].role != static_cast<uint8_t>(Role::Operator)) return false;
+        if (s.users[kMaxUsers].role != static_cast<uint8_t>(Role::Admin)) return false;
+    }
     for (uint32_t i = 0; i < s.count; ++i) {
         const AuthUser& u = s.users[i];
-        if (memchr(u.name, 0, sizeof u.name) == nullptr || !validUserName(u.name)) return Status::InvalidPayload;
-        if (u.role != static_cast<uint8_t>(Role::Admin) && u.role != static_cast<uint8_t>(Role::Operator)) return Status::InvalidPayload;
-        if (u.version != 1 || u.iterations < kPbkdf2MinIterations || u.iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
-        for (uint32_t j = 0; j < i; ++j) if (!strcmp(s.users[j].name, u.name)) return Status::InvalidPayload;
+        if (memchr(u.name, 0, sizeof u.name) == nullptr || !validUserName(u.name)) return false;
+        if (u.role != static_cast<uint8_t>(Role::Admin) && u.role != static_cast<uint8_t>(Role::Operator)) return false;
+        if (u.version != 1 || u.iterations < kPbkdf2MinIterations || u.iterations > kPbkdf2MaxIterations) return false;
+        for (uint32_t j = 0; j < i; ++j) if (!strcmp(s.users[j].name, u.name)) return false;
     }
+    return true;
+}
+
+Status AuthService::restore(const AuthState& s) {
+    if (!validSnapshot(s)) return Status::InvalidPayload;
     memset(users_, 0, sizeof users_);
     for (uint32_t i = 0; i < s.count; ++i) users_[i] = s.users[i];
     userCount_ = s.count;
@@ -102,6 +124,7 @@ Status AuthService::loginComplete(const char* name, const uint8_t (&h)[32], uint
         return Status::InvalidPayload;
     }
     fails_ = 0;
+    std::lock_guard<std::mutex> guard(sessionMutex_);
     Session* slot = nullptr;
     for (size_t i = 0; i < kMaxSessions; ++i) {
         Session& s = sessions_[i];
@@ -142,11 +165,13 @@ Status AuthService::login(const char* name, const char* password, uint32_t now, 
 
 void AuthService::logout(const char* token) {
     if (!token || strlen(token) != 32) return;
+    std::lock_guard<std::mutex> guard(sessionMutex_);
     for (size_t i = 0; i < kMaxSessions; ++i) if (sessions_[i].used && ctEqualStr(sessions_[i].token, token, 32)) sessions_[i].used = false;
 }
 
 Role AuthService::check(const char* token, uint32_t now) {
     if (!token || strlen(token) != 32) return Role::None;
+    std::lock_guard<std::mutex> guard(sessionMutex_);
     Role found = Role::None;
     for (size_t i = 0; i < kMaxSessions; ++i) {
         Session& s = sessions_[i];
@@ -424,9 +449,25 @@ void ApiService::route(Ctx& c) {
             }
             w.endObj(); done(w, 200); return;
         }
-        if (!strcmp(s[1], "config")) { // read-only: these limits are fixed in the firmware
-            if (!GET) { badMethod(); return; }
+        if (!strcmp(s[1], "config")) {
+            if (!GET && !PUT) { badMethod(); return; }
+            if (PUT) {
+                if (needAdmin()) return;
+                const JsonField* name = fld(c.body, "device_name", JsonType::String);
+                const JsonField* rev = fld(c.body, "config_revision", JsonType::Number);
+                if (!name || !rev || c.body.size() != 2) { fail(o, Status::InvalidPayload); return; }
+                if (safety_.mode() == SafetyMode::Fault) { fail(o, Status::SafetyFault); return; }
+                if (safety_.mode() != SafetyMode::Locked) {
+                    failRaw(o, 409, "NOT_LOCKED", "Cần khóa hệ thống trước khi đổi tên"); return;
+                }
+                const Status st = cfg_.renameController(name->str, rev->num);
+                if (st == Status::RevisionConflict) {
+                    failData(o, "REVISION_CONFLICT", "Cấu hình đã thay đổi, hãy tải lại", "config_revision", cfg_.revision()); return;
+                }
+                if (st != Status::Ok) { fail(o, st); return; }
+            }
             JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("timezone", "Asia/Ho_Chi_Minh"); w.kv("max_session_sec", kHardCapSec);
+            w.kv("device_name", cfg_.deviceName()); w.kv("config_revision", cfg_.revision());
             w.kv("max_daily_limit_sec", kMaxDailyLimitSec); w.kv("max_zones", static_cast<uint32_t>(kMaxZones)); w.kv("max_automations", static_cast<uint32_t>(kMaxSchedules));
             w.kv("min_priority", static_cast<uint32_t>(kMinPriority)); w.kv("max_priority", static_cast<uint32_t>(kMaxPriority));
             w.key("channels"); w.beginArr(); bool more = false;

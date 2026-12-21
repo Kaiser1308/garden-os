@@ -43,11 +43,18 @@ export class PinMonitor {
     this.pulses = [];               // completed HIGH intervals on guarded pins {pin, start, end, ms}
     this.violations = [];           // {t, kind, detail}
     this.stopLatencies = [];        // {t, command, pin, ms}
+    this.forbidRises = false;
     this._riseAt = new Map(); this._lastCommandAt = null; this._pendingStops = [];
   }
   state(pin) { return this.states.has(pin) ? this.states.get(pin) : 'UNKNOWN'; }
   command(text, t) {
     this._lastCommandAt = t;
+    for (const line of text.split(/[\r\n]/)) {
+      if (line.includes('!')) this._locked = this._stopped = true;
+      if (line === 'stop') this._stopped = true;
+      if (line === 'unlock') this._locked = false;
+      if (!this._locked && /^[ab] ([1-9]|[1-5][0-9]|60)$/.test(line)) this._stopped = false;
+    }
     if (/(^|\n)\s*(stop|!)/i.test(text)) for (const pin of this.guarded) if (this.states.get(pin) === 1) this._pendingStops.push({ pin, t, command: text.trim() });
   }
   change(pin, state, t) {
@@ -56,6 +63,8 @@ export class PinMonitor {
     this.transitions.push({ t, pin, state });
     if (!this.guarded.has(pin)) return;
     if (state === 1 && prev !== 1) {
+      if (this.forbidRises) this.violations.push({ t, kind: 'forbidden-rising-edge', detail: 'GPIO' + pin + ' went HIGH during a no-rise interval' });
+      if (this._stopped) this.violations.push({ t, kind: 'rise-after-stop', detail: 'GPIO' + pin + ' rose after STOP without a new start' });
       this._riseAt.set(pin, t);
       if (this._lastCommandAt === null || t - this._lastCommandAt > this.edgeWindowMs) this.violations.push({ t, kind: 'unexpected-rising-edge', detail: 'GPIO' + pin + ' went HIGH with no serial command in the previous ' + this.edgeWindowMs + ' ms' });
       for (const group of this.exclusive) if (group.includes(pin)) {
@@ -80,6 +89,7 @@ export const defaults = { stepTimeoutMs: 180000, scenarioTimeoutMs: 300000, sett
 export async function runScenario({ name, steps, connect, firmwareB64, opts = {}, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const o = { ...defaults, ...opts };
   const mon = new PinMonitor(opts.monitor);
+  let crashed = false;
   let serial = ''; let cursor = 0; const events = []; let failure = null; let closedByUs = false;
   const t0 = now(); const rel = () => now() - t0;
   const done = (status, reason) => ({ name, status, reason, secs: Number(((now() - t0) / 1000).toFixed(1)), serial, events, transitions: mon.transitions, pulses: mon.pulses, stopLatencies: mon.stopLatencies, violations: mon.violations });
@@ -88,7 +98,13 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
       const d = (msg && msg.data) || {};
       if (msg.type === 'serial_output') serial += d.data;
       else if (msg.type === 'gpio_change') mon.change(Number(d.pin), Number(d.state), rel());
-      else if (msg.type === 'system') { events.push('system:' + d.event); if (d.event === 'crash') failure = failure || 'emulator reported a crash (panic); see serial log'; }
+      else if (msg.type === 'system') {
+        events.push('system:' + d.event);
+        if (d.event === 'crash') {
+          crashed = true;
+          failure ||= 'emulator reported a crash (panic); see serial log';
+        }
+      }
       else if (msg.type === 'error') { events.push('error:' + d.message); failure = failure || 'emulator error: ' + d.message; }
     },
     onClose() { if (!closedByUs) { events.push('disconnect'); failure = failure || 'emulator disconnected during the scenario'; } },
@@ -110,7 +126,7 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
   // esp32_gpio_in below then injects the same level. Ordering against the guest's first sample is not guaranteed by the API (see docs/SIMULATION.md).
   const pulls = [...initialPins].filter(([, v]) => v === 0 || v === 1).map(([pin, v]) => ({ pin, pull: v ? 'up' : 'down', owner: 'stop-contact' }));
   link.send({ type: 'start_esp32', data: { board: 'esp32', firmware_b64: firmwareB64, sensors, bus_map: { pulls } } });
-  for (const [pin, state] of initialPins) if (state === 0 || state === 1) link.send({ type: 'esp32_gpio_in', data: { pin, state } });
+  for (const [pin, state] of initialPins) if (!failure && (state === 0 || state === 1)) link.send({ type: 'esp32_gpio_in', data: { pin, state } });
   const check = () => {
     if (failure) throw new Error(failure);
     if (mon.violations.length) throw new Error('invariant violated: ' + mon.violations[0].kind + ' (' + mon.violations[0].detail + ' at ' + mon.violations[0].t + ' ms)');
@@ -123,6 +139,9 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
         const dl = now() + o.stepTimeoutMs; let at;
         while ((at = serial.indexOf(s.arg, cursor)) < 0) { check(); if (now() > dl) throw new Error('step ' + (i + 1) + ': timeout waiting for serial "' + s.arg + '"'); await sleep(20); }
         cursor = at + s.arg.length;
+      } else if (s.op === 'forbid-rises') {
+        if (!['on', 'off'].includes(s.arg)) throw new Error('forbid-rises expects on or off');
+        mon.forbidRises = s.arg === 'on';
       } else if (s.op === 'write-serial') {
         mon.command(s.arg, rel());
         link.send({ type: 'esp32_serial_input', data: { bytes: [...new TextEncoder().encode(s.arg)], uart: 0 } });
@@ -150,6 +169,9 @@ export async function runScenario({ name, steps, connect, firmwareB64, opts = {}
     const slow = mon.stopLatencies.find((l) => l.ms > o.maxStopLatencyMs);
     if (slow) throw new Error('stop latency ' + slow.ms + ' ms on GPIO' + slow.pin + ' exceeds ' + o.maxStopLatencyMs + ' ms');
   } catch (e) { failure = e.message; }
+  // Velxio signals a crash at the panic header, before the UART register dump.
+  // Keep receiving for one fixed window after FAIL, even on repeated crashes.
+  if (crashed) await sleep(5000);
   closedByUs = true;
   try { link.send({ type: 'stop_esp32', data: {} }); } catch { /* already gone */ }
   try { link.close(); } catch { /* already gone */ }

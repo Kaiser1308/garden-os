@@ -22,12 +22,12 @@ private:
 class DurableAuthStore : public AuthStore {
 public:
     explicit DurableAuthStore(BlobStore& s) : obj_(s, "auth", 0x47415554u) {}
-    bool save(const AuthState& s) override { return !blocked_ && obj_.save(s); }
+    bool save(const AuthState& s) override;
     // Corrupt => refuse saves until a load succeeds: RAM has 0 users and would overwrite existing accounts.
-    LoadResult load(AuthState& out) { const LoadResult r = obj_.load(out); blocked_ = r == LoadResult::Corrupt; return r; }
+    LoadResult load(AuthState& out);
 private:
     bool blocked_ = false;
-    DurableObject<AuthState> obj_;
+    RedundantRecord obj_;
 };
 
 // Console staging: SSID and passphrase arrive on separate commands, are never echoed or logged, and are wiped after commit.
@@ -42,6 +42,6 @@ private:
     WifiConfig c_ = {}; bool haveSsid_ = false, havePass_ = false;
 };
 
-// The network server may start only when Wi-Fi settings AND at least one account exist AND crypto works.
-inline bool provisioned(bool wifiOk, size_t users, bool cryptoOk) { return wifiOk && users > 0 && cryptoOk; }
+// The network server may start only when Wi-Fi settings AND an administrator exist AND crypto works.
+inline bool provisioned(bool wifiOk, const AuthService& auth, bool cryptoOk) { return wifiOk && auth.hasAdmin() && cryptoOk; }
 }

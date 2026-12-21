@@ -5,6 +5,8 @@ steps:
   - wait-serial: 'GARDEN_OS_BOOT'
   - write-serial: "bench on\n"
   - wait-serial: 'BENCH on'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 30\n"
@@ -14,8 +16,12 @@ steps:
       part-id: esp
       name: '25'
       value: 1
+  - forbid-rises: on
   - write-serial: "stop\n"
   - wait-serial: 'OK stopped'
+  - write-serial: "stop\n"
+  - wait-serial: 'OK stopped'
+  - delay: 200ms
   - expect-pin:
       part-id: esp
       name: '25'
@@ -24,6 +30,7 @@ steps:
       part-id: esp
       name: '26'
       value: 0
+  - forbid-rises: off
   - write-serial: "b 30\n"
   - wait-serial: 'OK'
   - delay: 300ms
@@ -31,6 +38,7 @@ steps:
       part-id: esp
       name: '26'
       value: 1
+  - forbid-rises: on
   - write-serial: "!\n"
   - wait-serial: 'LOCKED'
   - delay: 100ms

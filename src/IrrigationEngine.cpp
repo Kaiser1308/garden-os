@@ -13,7 +13,10 @@ Result IrrigationEngine::start(uint8_t zone, uint32_t seconds, uint32_t now) {
     output_.allOff();
     started_ = now; duration_ = seconds * 1000u; active_ = zone;
     state_ = State::Running;
-    output_.energize(zone);
+    if (!output_.startTimed(zone, started_, duration_)) {
+        clear(State::Idle);
+        return Result::Locked;
+    }
     return Result::Ok;
 }
 uint32_t IrrigationEngine::remainingMs(uint32_t now) const {

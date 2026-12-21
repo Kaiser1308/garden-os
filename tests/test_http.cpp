@@ -21,7 +21,7 @@ struct Env {
     TaskManager q{m, e}; LStore ls; Stop stop; Wdt wdt; SafetySupervisor sup{e, q, ls, stop, wdt};
     EventLog log; FakeHash hh; Rng rng; AuthService auth{hh, rng}; ApiService api{m, q, sup, log, auth, rng};
     HttpExchange ex{api};
-    Env() { m.addObserver(&q); sup.begin(0); api.begin(); assert(auth.addUser("admin", "correct-horse", Role::Admin) == Status::Ok); }
+    Env() { m.addObserver(&q); sup.begin(0); assert(sup.rearm(0) == Status::Ok); api.begin(); assert(auth.addUser("admin", "correct-horse", Role::Admin) == Status::Ok); }
     std::string run(const std::string& raw, uint32_t now = 2000) { // whole request in one chunk
         ex.begin(now); ex.feed(reinterpret_cast<const uint8_t*>(raw.data()), raw.size(), now); assert(ex.ready()); return std::string(ex.response(), ex.responseLen()); }
 };

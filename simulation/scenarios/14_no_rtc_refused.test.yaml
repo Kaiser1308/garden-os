@@ -6,6 +6,8 @@ steps:
   - wait-serial: 'CONFIG zones=2'
   - write-serial: "time\n"
   - wait-serial: 'valid=0 state=no_device'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 5\n"
@@ -40,6 +42,8 @@ steps:
   - wait-serial: 'REBOOTING'
   - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
   - wait-serial: 'CONFIG zones=2'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 5\n"

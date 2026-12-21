@@ -48,8 +48,8 @@ bool MbedCtrDrbg::generate(uint8_t* out, size_t n) { return initDone_ && n <= MB
 bool FreeRtosJobRunner::begin() {
     if (task_) return true;
     TaskHandle_t t = nullptr;
-    // priority 1, core 0: never above the safety loop (core 1); the 5 s task watchdog bounds any single job via kPbkdf2MaxIterations
-    if (xTaskCreatePinnedToCore(taskMain, "crypto", 8192, this, 1, &t, 0) != pdPASS) return false;
+    // Share CPU0 with watched IDLE0 even during a CPU-bound PBKDF2 job.
+    if (xTaskCreatePinnedToCore(taskMain, "crypto", 8192, this, tskIDLE_PRIORITY, &t, 0) != pdPASS) return false;
     task_ = t; return true;
 }
 void FreeRtosJobRunner::taskMain(void* p) {

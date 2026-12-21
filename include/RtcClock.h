@@ -51,7 +51,7 @@ private:
     bool readGood(RtcReading& r);
     void take(int64_t utc) { base_ = utc; goodAt_ = up_; last_ = ClockState::Ok; }
 };
-// Operator command: write the chip, move far-off day marks (durably), then trust the time.
-// Ok | ClockInvalid (chip not written or read back) | StorageError (time stays untrusted until set again).
+// Operator command: carry charges forward before writing the chip, then reconcile and trust.
+// Ok | ClockInvalid (chip not written or read back) | StorageError (preflight failure leaves the chip unchanged).
 Status setClock(RtcClock& clock, DailyBudget& budget, Scheduler& sched, int64_t utc);
 }

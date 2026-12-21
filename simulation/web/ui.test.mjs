@@ -73,6 +73,41 @@ try {
   await boot(); await a.getByLabel('Tên đăng nhập').waitFor({ timeout: 15000 }); // sessions do not survive a reboot
   const c = await open('admin'); await card(c, 'Sầu riêng').getByText('Không tưới').waitFor(); await btn(c, 'Mở khóa').waitFor();
   pass('lost connection is shown, a failed stop says so, and nothing restarts after a reboot');
+  await btn(c, 'Mở khóa').click();
+  await card(c, 'Sầu riêng').locator('button.go').click();
+  await card(c, 'Sầu riêng').getByText(/Đã ra lệnh mở van/).waitFor();
+  // Hold a real running snapshot until the STOP refresh has painted the locked state.
+  const release = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  await c.route('**/system/status', async route => {
+    const response = await route.fetch();
+    held.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const oldPoll = c.evaluate(() => poll());
+  await Promise.race([held.promise, new Promise((_, reject) => setTimeout(() => reject(Error('missing snapshot')), 5000).unref())]);
+  await btn(c, 'Dừng tất cả và khóa').click();
+  await btn(c, 'Mở khóa').waitFor({ timeout: 4000 });
+  release.resolve();
+  await oldPoll;
+  assert.equal(await card(c, 'Sầu riêng').locator('.state').textContent(), 'Không tưới');
+  assert.ok(await card(c, 'Sầu riêng').locator('button.go').isDisabled());
+  pass('a late running snapshot cannot overwrite STOP');
+
+  await btn(c, 'Lịch').click(); await btn(c, 'Thêm lịch').click(); await btn(c, 'Lưu').click();
+  await btn(c, 'Sửa').click();
+  const d = await open('admin');
+  await btn(d, 'Cài đặt').click();
+  await d.locator('.row', { hasText: 'Sầu riêng' }).getByRole('button', { name: 'Sửa' }).click();
+  d.once('dialog', dialog => dialog.accept());
+  await btn(d, 'Xóa').click();
+  await c.getByText('Khu vực đã bị xóa', { exact: false }).waitFor();
+  assert.ok(await btn(c, 'Lưu').isDisabled());
+  assert.ok(await btn(c, 'Xóa').isDisabled());
+  await btn(c, 'Hủy').click();
+  await c.getByText('Chưa có lịch nào.').waitFor();
+  pass('deleting a zone invalidates the open schedule editor without retargeting');
   assert.deepEqual(errors, []); pass('no script errors');
 } catch (e) { // what each page looked like, then fail
   let i = 0; for (const x of browser.contexts()) for (const p of x.pages()) await shot(p, 'fail-' + ++i).catch(() => {});

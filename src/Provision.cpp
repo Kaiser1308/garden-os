@@ -10,6 +10,27 @@ bool printable(const char* s, size_t minLen, size_t maxLen) {
     return true;
 }
 }
+// Keep the original A/B payload for ordinary stores. Only an explicit USB
+// addition of the first admin to four operators appends a fifth AuthUser.
+constexpr size_t kOriginalBytes = offsetof(AuthState, users) + kMaxUsers * sizeof(AuthUser);
+bool DurableAuthStore::save(const AuthState& s) {
+    if (blocked_ || !AuthService::validSnapshot(s)) return false;
+    return obj_.save(reinterpret_cast<const uint8_t*>(&s), s.count <= kMaxUsers ? kOriginalBytes : sizeof s);
+}
+
+LoadResult DurableAuthStore::load(AuthState& out) {
+    AuthState candidate = {};
+    size_t len = 0;
+    LoadResult r = obj_.load(reinterpret_cast<uint8_t*>(&candidate), sizeof candidate, len);
+    if (r == LoadResult::Ok) {
+        const size_t expected = candidate.count <= kMaxUsers ? kOriginalBytes : sizeof candidate;
+        if (len != expected || !AuthService::validSnapshot(candidate)) r = LoadResult::Corrupt;
+        else out = candidate;
+    }
+    blocked_ = r == LoadResult::Corrupt;
+    return r;
+}
+
 bool validSsid(const char* s) { return printable(s, 1, 32); }
 bool validWifiPass(const char* s) { return printable(s, 8, 63); }
 

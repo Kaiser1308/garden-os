@@ -51,7 +51,7 @@ public:
     // Gives back unused time of a reservation made on reservedDay. false => stays charged (save failed / day moved on).
     bool release(const char* zoneId, uint32_t unusedSec, uint32_t reservedDay);
 
-    // Operator set the clock to this local day. A mark more than 1 day ahead or 366 days behind moves to it; the seconds
+    // Operator set the clock to this local day. A mark more than 1 day ahead or behind moves to it; the seconds
     // already used stay charged, so a mistyped date never refunds anything. Otherwise nothing changes. Ok only if durable.
     Status alignDay(uint32_t day);
 

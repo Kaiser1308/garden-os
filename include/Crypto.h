@@ -12,7 +12,7 @@ namespace garden {
 constexpr uint8_t  kPasswordHashVersion = 1;            // PBKDF2-HMAC-SHA256, 16-byte salt, 32-byte output
 constexpr uint32_t kPbkdf2IterationsV1 = 10000;         // PROVISIONAL: must be benchmarked on real ESP32 hardware (Issue #5)
 constexpr uint32_t kPbkdf2MinIterations = 1000;
-constexpr uint32_t kPbkdf2MaxIterations = 200000;       // bounds a single worker job well below the 5 s task watchdog
+constexpr uint32_t kPbkdf2MaxIterations = 200000;       // caps work, not elapsed time. The TWDT watches IDLE0 and loopTask.
 
 // ---- PBKDF2 backend (mbedTLS on ESP32, OpenSSL in host tests)
 class Pbkdf2Backend {
@@ -37,7 +37,11 @@ bool pbkdf2SelfTest(Pbkdf2Backend& b);
 struct HashJob {
     uint8_t salt[16]; uint32_t iterations; char password[kPasswordMax + 1];
     uint8_t out[32]; CryptoResult result; std::atomic<bool> done{false};
+    // Completion and timeout each signal once. The second owns the discarded output.
+    std::atomic<bool> finishedOrExpired{false};
+    void finishOrExpire();
     void reset() {
+        finishedOrExpired.store(false, std::memory_order_relaxed);
         memset(salt, 0, sizeof salt); iterations = 0;
         memset(password, 0, sizeof password); memset(out, 0, sizeof out);
         result = CryptoResult::Failed; done.store(false, std::memory_order_relaxed);

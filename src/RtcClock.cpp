@@ -121,6 +121,9 @@ bool RtcClock::write(int64_t t) {
 }
 
 Status setClock(RtcClock& clock, DailyBudget& budget, Scheduler& sched, int64_t utc) {
+    // A reboot immediately after the RTC write must not expose a fresh allowance.
+    if (inRange(utc) && budget.dayKnown() && localDay(utc) > budget.watermarkDay() &&
+        budget.alignDay(localDay(utc)) != Status::Ok) return Status::StorageError;
     if (!clock.write(utc)) return Status::ClockInvalid;
     const LocalTime t = clock.now();
     if (budget.alignDay(t.dayNumber) != Status::Ok || sched.alignTo(t.dayNumber, t.minuteOfDay) != Status::Ok) return Status::StorageError;

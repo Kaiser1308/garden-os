@@ -48,12 +48,13 @@ public:
     // Evaluate once per main-loop pass. Returns number of tasks enqueued.
     unsigned poll(uint32_t nowMs);
     // Operator set the clock to this local minute. Marks more than 1 day ahead move to it (that minute never fires); a saved mark
-    // more than 366 days behind moves up. Smaller corrections change nothing: occurrences may be skipped, never repeated.
+    // more than 366 days behind moves up. Forward sets also skip the target minute in RAM: occurrences may be skipped, never repeated.
     Status alignTo(uint32_t day, uint16_t minute);
     bool markerDay(uint32_t& out) const; // day of the saved occurrence mark; false if none
     uint32_t skipped() const { return skipped_; } // due occurrences that could not be queued (dup/full/paused/locked)
 
     void onZoneCritical(const char*) override {}
+    bool beforeCommit() override;
     void onCommitted() override;
 private:
     ConfigManager& cfg_; TaskManager& tasks_; const WallClock& clock_;

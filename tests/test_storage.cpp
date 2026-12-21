@@ -22,6 +22,40 @@ static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
 int main() {
+    { Mem s; Fake f; IrrigationEngine e(f); e.begin(); MemoryIdAllocator ids;
+      RedundantRecord old(s, "cfg", 0x47434647u);
+      struct LegacyConfig {
+          DeviceConfig devices[kMaxDevices]; uint8_t deviceCount;
+          ZoneConfig zones[kMaxZones]; uint8_t zoneCount;
+          uint32_t revision;
+      };
+      LegacyConfig seed{}; seed.revision = 7;
+      seed.devices[0] = DeviceConfig{"dev_001", "Van", 0, true}; seed.deviceCount = 1;
+      seed.zones[0] = ZoneConfig{"zone_001", "Khu", "", "", "dev_001", true, 5, 10, 20, 1}; seed.zoneCount = 1;
+      static_assert(sizeof seed == offsetof(ConfigState, deviceName), "legacy snapshot layout changed");
+      const auto* bytes = reinterpret_cast<const uint8_t*>(&seed);
+      assert(old.save(bytes, sizeof seed));
+      DurableConfigStorage ds(s); ConfigManager m(e, ids, ds); ConfigState loaded;
+      assert(ds.load(loaded) == LoadResult::Ok && m.restore(loaded) == Status::Ok);
+      assert(m.revision() == 7 && !strcmp(m.deviceName(), "Garden OS"));
+      assert(m.renameController("Vườn", 7) == Status::Ok);
+      s.tearAfter = 20;
+      assert(m.renameController("Other", 8) == Status::StorageError && m.revision() == 8);
+      DurableConfigStorage reboot(s); ConfigManager after(e, ids, reboot);
+      assert(reboot.load(loaded) == LoadResult::Ok && after.restore(loaded) == Status::Ok);
+      assert(!strcmp(after.deviceName(), "Vườn") && after.revision() == 8);
+      assert(after.findZone("zone_001") && after.channelOfZone(*after.findZone("zone_001")) == 0);
+      strcpy(loaded.zones[0].deviceId, "dev_999");
+      assert(after.restore(loaded) == Status::DeviceNotFound);
+      strcpy(loaded.zones[0].deviceId, "dev_001");
+      assert(after.renameController("Vườn", 8) == Status::Ok && after.revision() == 8);
+      memset(loaded.deviceName, 'x', sizeof loaded.deviceName);
+      assert(after.restore(loaded) == Status::InvalidPayload);
+      s.tearAfter = -1;
+      RedundantRecord malformed(s, "cfg", 0x47434647u);
+      assert(malformed.save(reinterpret_cast<const uint8_t*>(&loaded), sizeof seed + 1));
+      assert(reboot.load(loaded) == LoadResult::Corrupt && !reboot.save(loaded));
+      PASS("legacy config defaults, rename survives torn next write, malformed sizes and names refused"); }
     { assert(crc32(reinterpret_cast<const uint8_t*>("123456789"), 9) == 0xCBF43926u); PASS("crc32 known vector"); }
     {
         Mem store;
@@ -175,5 +209,43 @@ int main() {
       for (const char* id : {"dev_", "dev_x", "dev_000", "dev_1", "dev_001x", "dev_-01"}) { memset(bad.devices[0].id, 0, kIdLen); strcpy(bad.devices[0].id, id); assert(m.restore(bad) == Status::InvalidPayload); }
       memset(bad.devices[0].id, 0, kIdLen); strcpy(bad.devices[0].id, "dev_001"); assert(m.restore(bad) == Status::Ok);
       PASS("restore accepts only IDs this firmware can generate"); }
+    { Mem s; BudgetRecord r;
+      DurableBudgetStore store(s);
+      assert(store.save(r));
+      r.dayValid = true; r.day = 42; r.entryCount = 1;
+      strcpy(r.entries[0].zoneId, "zone_001");
+      r.entries[0].usedSec = r.totalSec = 10;
+      assert(store.save(r));
+      s.m["bud.b"].back() ^= 1;
+      DurableBudgetStore after(s); DailyBudget budget(after, 10); budget.begin();
+      assert(budget.faulted());
+      PASS("damage to newest reservation never restores the older unused allowance"); }
+    { Mem s; DurableBudgetStore store(s); DailyBudget first(store, 10); first.begin();
+      assert(!first.faulted() && !first.dayKnown() && s.m.empty());
+      BudgetRecord r; r.dayValid = true; r.day = 100; assert(store.save(r));
+      r.entryCount = 1; strcpy(r.entries[0].zoneId, "zone_001");
+      r.entries[0].usedSec = r.totalSec = 10; assert(store.save(r));
+      for (bool both : {false, true}) {
+          Mem lost = s; lost.m.erase("bud.b"); if (both) lost.m.erase("bud.a");
+          const auto before = lost.m;
+          DurableBudgetStore after(lost); DailyBudget reboot(after, 10); reboot.begin();
+          assert(reboot.faulted() && lost.m == before);
+      }
+      PASS("first boot is empty but loss of newest or both budget slots faults without repair"); }
+    { Mem s; BudgetRecord r; r.dayValid = true; r.day = 100;
+      DurableObject<BudgetRecord> legacy(s, "bud", 0x47425547u);
+      assert(legacy.save(r));
+      DurableBudgetStore upgraded(s); BudgetRecord restored;
+      assert(upgraded.load(restored) == LoadResult::Ok && restored.day == 100);
+      assert(s.m.count("bud.check") && !s.m.count("bud.b"));
+      s.badRead.insert("bud.check");
+      DurableBudgetStore unreadable(s); assert(unreadable.load(restored) == LoadResult::Corrupt);
+      s.badRead.clear();
+      Mem interrupted = s;
+      r.day = 101; assert(upgraded.save(r));
+      interrupted.m["bud.check"] = s.m["bud.check"]; // cut after check, before A/B write
+      DurableBudgetStore incomplete(interrupted);
+      assert(incomplete.load(restored) == LoadResult::Corrupt);
+      PASS("legacy migration preserves budget, unreadable check and interrupted save fail closed"); }
     printf("%d passed\n", count);
 }
