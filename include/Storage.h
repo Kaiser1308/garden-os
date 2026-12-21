@@ -85,26 +85,61 @@ private:
     bool blocked_ = false;
     DurableObject<ConfigState> obj_;
 };
+// An independent NVS key records the safety-critical value expected after a
+// save. Write it first: a cut between commits can lock, never authorize replay.
+// Absence is allowed for pre-upgrade records. Never repair on a mismatch.
+class HistoryCheck {
+public:
+    HistoryCheck(BlobStore& store, const char* key) : store_(store), key_(key) {}
+    bool matches(bool present, uint64_t expected) {
+        uint64_t saved = 0;
+        size_t len = 0;
+        const ReadResult r = store_.read(key_, reinterpret_cast<uint8_t*>(&saved), sizeof saved, len);
+        if (r == ReadResult::NotFound) return !present || record(expected);
+        return present && r == ReadResult::Ok && len == sizeof saved && saved == expected;
+    }
+    bool record(uint64_t value) {
+        return store_.write(key_, reinterpret_cast<const uint8_t*>(&value), sizeof value);
+    }
+private:
+    BlobStore& store_;
+    const char* key_;
+};
+
 class DurableScheduleStorage : public ScheduleStorage {
 public:
-    explicit DurableScheduleStorage(BlobStore& s) : obj_(s, "sched", 0x47534348u) {}
-    bool save(const ScheduleState& st) override { return !blocked_ && obj_.save(st); }
-    LoadResult load(ScheduleState& st) { const LoadResult r = obj_.load(st); blocked_ = r == LoadResult::Corrupt; return r; } // as above
+    explicit DurableScheduleStorage(BlobStore& s) : obj_(s, "sched", 0x47534348u), history_(s, "sched.mark") {}
+    bool save(const ScheduleState& st) override {
+        return !blocked_ && (!st.markerValid || history_.record(st.marker)) && obj_.save(st);
+    }
+    LoadResult load(ScheduleState& st) {
+        const LoadResult r = obj_.load(st);
+        const bool marked = r == LoadResult::Ok && st.markerValid;
+        blocked_ = r == LoadResult::Corrupt || !history_.matches(marked, marked ? st.marker : 0);
+        return blocked_ ? LoadResult::Corrupt : r;
+    }
 private:
     bool blocked_ = false;
     DurableObject<ScheduleState> obj_;
+    HistoryCheck history_;
 };
 class DurableBudgetStore : public BudgetStore {
 public:
-    explicit DurableBudgetStore(BlobStore& s) : obj_(s, "bud", 0x47425547u) {}
+    explicit DurableBudgetStore(BlobStore& s) : obj_(s, "bud", 0x47425547u), history_(s, "bud.check") {}
     LoadResult load(BudgetRecord& r) override {
         const LoadResult result = obj_.load(r);
         // Falling back to an older copy could refund an interrupted run.
-        return obj_.damaged() ? LoadResult::Corrupt : result;
+        if (obj_.damaged() || result == LoadResult::Corrupt) return LoadResult::Corrupt;
+        const bool present = result == LoadResult::Ok;
+        return history_.matches(present, present ? checksum(r) : 0) ? result : LoadResult::Corrupt;
     }
-    bool save(const BudgetRecord& r) override { return obj_.save(r); }
+    bool save(const BudgetRecord& r) override { return history_.record(checksum(r)) && obj_.save(r); }
 private:
+    static uint32_t checksum(const BudgetRecord& r) {
+        return crc32(reinterpret_cast<const uint8_t*>(&r), sizeof r);
+    }
     DurableObject<BudgetRecord> obj_;
+    HistoryCheck history_;
 };
 // Stricter than the others: the older copy may say "not locked", so any damaged copy means locked until clearFault() saves again.
 class DurableLockStore : public LockStore {

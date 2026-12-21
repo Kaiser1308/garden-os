@@ -116,11 +116,9 @@ steps:
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "b 5\n"
-  - wait-serial: 'OK'
+  - wait-serial: 'DAILY_LIMIT'
   - delay: 300ms
   - expect-pin:
       part-id: esp
       name: '26'
-      value: 1
-  - write-serial: "stop\n"
-  - wait-serial: 'OK'
+      value: 0

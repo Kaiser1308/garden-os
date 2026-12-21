@@ -145,7 +145,7 @@ int main() {
       assert(x.b.alignDay(499) == Status::Ok && x.b.watermarkDay() == 500 && x.bs.saves == 1); // one day back: the mark stays
       x.bs.failSave = true; assert(x.b.alignDay(100) == Status::StorageError && x.b.watermarkDay() == 500); x.bs.failSave = false;
       assert(x.b.alignDay(100) == Status::Ok && x.b.watermarkDay() == 100 && x.bs.rec.day == 100 && x.b.usedSec(x.z1) == 20 && x.bs.rec.entries[0].usedSec == 20);
-      assert(x.b.alignDay(466) == Status::Ok && x.b.watermarkDay() == 100);                    // +366: the normal day change handles it
+      assert(x.b.alignDay(466) == Status::Ok && x.b.watermarkDay() == 466); // explicit forward correction retains usage
       assert(x.b.alignDay(467) == Status::Ok && x.b.watermarkDay() == 467 && x.bs.rec.day == 467 && x.b.usedSec(x.z1) == 20 && x.b.totalSec() == 20); // a mistyped year must not refund anything
       PASS("setting the clock repairs a far-off day and keeps the seconds already used"); }
     { Env x; assert(x.b.alignDay(5) == Status::Ok && !x.b.dayKnown() && x.bs.saves == 0); // nothing recorded yet

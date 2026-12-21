@@ -156,7 +156,7 @@ Status Scheduler::alignTo(uint32_t day, uint16_t minute) {
         marker_ = key;
         if (!persist()) { marker_ = old; return Status::StorageError; }
     }
-    if (ramAhead) highWater_ = key;
+    if (ramAhead || (haveBase_ && key > highWater_)) highWater_ = key;
     return Status::Ok;
 }
 bool Scheduler::markerDay(uint32_t& out) const {

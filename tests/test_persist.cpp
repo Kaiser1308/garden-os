@@ -91,6 +91,18 @@ int main() {
         b.m.createDevice(DeviceInput{"V", 0, true}, dd); b.m.createZone(ZoneInput{"A", "", "", dd, true, 10, 30, 120, 3}, zz);
         b.sc.add(ScheduleInput{zz, 0x7F, 360, 10, true}, ss_);
         b.clk.set(0, 359, 100); b.sc.poll(0); b.clk.set(0, 360, 100); assert(b.sc.poll(1) == 1 && b.f.energize_ == 1); }
+      for (int damage = 0; damage < 3; ++damage) {
+          Mem lost = m2;
+          if (damage == 0) lost.m["sched.b"].back() ^= 1;
+          else lost.m.erase("sched.b");
+          if (damage == 2) lost.m.erase("sched.a");
+          const auto before = lost.m;
+          DurableScheduleStorage ss(lost); ScheduleState st;
+          assert(ss.load(st) == LoadResult::Corrupt && !ss.save(st) && lost.m == before);
+          Boot reboot(lost); reboot.clk.set(0, 359, 100); reboot.sc.poll(0);
+          reboot.clk.set(0, 360, 100); assert(!reboot.sc.poll(1) && !reboot.f.energize_);
+      }
+      PASS("lost or damaged occurrence cannot replay after reboot before due minute");
       Boot b(m2); // power loss during the 360 minute, same minute after reboot, then clock steps back over it
       b.clk.set(0, 360, 100); assert(b.sc.poll(0) == 0);        // baseline minute
       b.clk.set(0, 359, 100); assert(b.sc.poll(1) == 0);        // step back: no refire
@@ -168,8 +180,25 @@ int main() {
       RtcClock rc(dev, [] { return 0u; }); int64_t u; assert(parseLocalTime("2026-12-03 10:00:00", u));
       m2.failKey = "sched"; assert(setClock(rc, bud, b.sc, u) == Status::StorageError && !rc.valid() && rc.state() == ClockState::NotSaved); m2.failKey.clear();
       assert(setClock(rc, bud, b.sc, u) == Status::Ok && rc.valid() && rc.now().minuteOfDay == 600);
+      uint32_t charged;
+      assert(bud.reserve(zz, 10, 10, rc, charged) == Status::Ok);
+      m2.failKey = "bud";
+      assert(setClock(rc, bud, b.sc, u + 86400) == Status::StorageError && dev.t == u);
+      m2.failKey.clear();
+      assert(setClock(rc, bud, b.sc, u + 86400) == Status::Ok);
+      DurableBudgetStore disk(m2); DailyBudget restarted(disk); restarted.begin();
+      RtcClock reboot(dev, [] { return 0u; }); reboot.setKnownDay(restarted.watermarkDay()); reboot.poll(false);
+      assert(restarted.check(zz, 1, 10, reboot) == Status::DailyLimitExceeded);
+      b.clk.set(0, 0, charged + 2);
+      assert(restarted.reserve(zz, 1, 10, b.clk, charged) == Status::Ok && restarted.totalSec() == 1);
+      PASS("explicit forward set retains charge through reboot, subsequent natural midnight resets");
       dev.ok = false; assert(setClock(rc, bud, b.sc, u) == Status::ClockInvalid && !rc.valid());
       PASS("the new time counts only after the day marks are durable"); }
+    { Mem copy = mem; Boot b(copy);
+      b.clk.set(0, 350, 100); b.sc.poll(0);
+      assert(b.sc.alignTo(100, 360) == Status::Ok);
+      b.clk.set(0, 360, 100); assert(!b.sc.poll(1) && !b.f.energize_);
+      PASS("operator jump directly onto due minute never fires"); }
     { EventLog log; for (uint32_t i = 0; i < kLogCap + 10; ++i) log.add(EventType::TaskFinished, "task_001", 0, 0, i);
       assert(log.size() == kLogCap && log.total() == kLogCap + 10 && log.overwritten() == 10 && log.at(0)->tsMs == 10);
       const Event* pg[20]; assert(log.page(kLogCap - 5, 20, pg) == 5 && pg[4]->tsMs == kLogCap + 9); assert(!log.at(kLogCap));

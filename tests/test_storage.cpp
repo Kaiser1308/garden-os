@@ -186,5 +186,32 @@ int main() {
       DurableBudgetStore after(s); DailyBudget budget(after, 10); budget.begin();
       assert(budget.faulted());
       PASS("damage to newest reservation never restores the older unused allowance"); }
+    { Mem s; DurableBudgetStore store(s); DailyBudget first(store, 10); first.begin();
+      assert(!first.faulted() && !first.dayKnown() && s.m.empty());
+      BudgetRecord r; r.dayValid = true; r.day = 100; assert(store.save(r));
+      r.entryCount = 1; strcpy(r.entries[0].zoneId, "zone_001");
+      r.entries[0].usedSec = r.totalSec = 10; assert(store.save(r));
+      for (bool both : {false, true}) {
+          Mem lost = s; lost.m.erase("bud.b"); if (both) lost.m.erase("bud.a");
+          const auto before = lost.m;
+          DurableBudgetStore after(lost); DailyBudget reboot(after, 10); reboot.begin();
+          assert(reboot.faulted() && lost.m == before);
+      }
+      PASS("first boot is empty but loss of newest or both budget slots faults without repair"); }
+    { Mem s; BudgetRecord r; r.dayValid = true; r.day = 100;
+      DurableObject<BudgetRecord> legacy(s, "bud", 0x47425547u);
+      assert(legacy.save(r));
+      DurableBudgetStore upgraded(s); BudgetRecord restored;
+      assert(upgraded.load(restored) == LoadResult::Ok && restored.day == 100);
+      assert(s.m.count("bud.check") && !s.m.count("bud.b"));
+      s.badRead.insert("bud.check");
+      DurableBudgetStore unreadable(s); assert(unreadable.load(restored) == LoadResult::Corrupt);
+      s.badRead.clear();
+      Mem interrupted = s;
+      r.day = 101; assert(upgraded.save(r));
+      interrupted.m["bud.check"] = s.m["bud.check"]; // cut after check, before A/B write
+      DurableBudgetStore incomplete(interrupted);
+      assert(incomplete.load(restored) == LoadResult::Corrupt);
+      PASS("legacy migration preserves budget, unreadable check and interrupted save fail closed"); }
     printf("%d passed\n", count);
 }
