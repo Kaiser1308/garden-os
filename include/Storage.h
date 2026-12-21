@@ -4,6 +4,8 @@
 // RedundantRecord: two slots (A/B) holding {magic, version, length, generation, CRC32, payload}. A save writes the slot
 // that does NOT hold the newest valid copy, so a torn/interrupted write can only damage the older copy; load picks the
 // highest valid generation. save() returns true only after BlobStore::write reported success (durable).
+// Config and schedules additionally require the v2 image to match an independent head. Only undamaged
+// v1 snapshots without a head may migrate. Other consumers retain the original v1 policy.
 // Persisted bytes are a raw dump of POD structs guarded by a format version and sizeof check: a different build layout
 // is rejected as Corrupt (fail closed), never reinterpreted. Cross-build migration is a future task.
 #include <stdio.h>
@@ -34,17 +36,18 @@ constexpr uint16_t kRecordVersion = 1;
 class RedundantRecord {
 public:
     // keyBase e.g. "cfg" -> slots "cfg.a", "cfg.b" (<= 11 chars for NVS).
-    RedundantRecord(BlobStore& store, const char* keyBase, uint32_t magic) : store_(store), magic_(magic) {
+    RedundantRecord(BlobStore& store, const char* keyBase, uint32_t magic, const char* head = nullptr) : store_(store), magic_(magic), head_(head) {
         snprintf(keyA_, sizeof keyA_, "%s.a", keyBase); snprintf(keyB_, sizeof keyB_, "%s.b", keyBase);
     }
     // Ok: out filled. Empty: neither slot exists. Corrupt: something exists but nothing valid, or a copy could not be read
-    // (it may be newer than the readable one). A copy with a bad CRC (torn write) falls back to the other copy.
+    // (it may be newer than the readable one). With a head, fallback also requires proof of the exact committed image.
     LoadResult load(uint8_t* out, size_t cap, size_t& len);
     bool save(const uint8_t* data, size_t len);
     uint32_t generation() const { return gen_; }
     bool damaged() const { return bad_[0] || bad_[1]; } // last load saw a copy that exists but is not valid
 private:
     BlobStore& store_; uint32_t magic_; char keyA_[16], keyB_[16];
+    const char* head_; // optional independent commit proof for executable snapshots
     uint32_t gen_ = 0; int newest_ = -1; bool scanned_ = false; // newest_: 0=A, 1=B
     bool bad_[2] = {false, false};
     struct Slot { bool exists, valid, unreadable; uint32_t gen; size_t len; };
@@ -54,7 +57,7 @@ private:
 
 template <class T> class DurableObject {
 public:
-    DurableObject(BlobStore& s, const char* key, uint32_t magic) : rec_(s, key, magic) {}
+    DurableObject(BlobStore& s, const char* key, uint32_t magic, const char* head = nullptr) : rec_(s, key, magic, head) {}
     LoadResult load(T& out) {
         uint8_t buf[sizeof(T) + 8]; size_t len = 0;
         const LoadResult r = rec_.load(buf, sizeof buf, len);
@@ -76,7 +79,7 @@ private:
 // Adapters to the interfaces the rest of the firmware already uses.
 class DurableConfigStorage : public ConfigStorage {
 public:
-    explicit DurableConfigStorage(BlobStore& s) : obj_(s, "cfg", 0x47434647u) {}
+    explicit DurableConfigStorage(BlobStore& s) : obj_(s, "cfg", 0x47434647u, "cfg.head") {}
     void blockWrites() { blocked_ = true; }
     bool save(const ConfigState& c) override { return !blocked_ && obj_.save(c); }
     // Corrupt => caller must keep outputs locked and require explicit recovery (never auto-format). Saves are refused until a
@@ -88,7 +91,7 @@ private:
 };
 class DurableScheduleStorage : public ScheduleStorage {
 public:
-    explicit DurableScheduleStorage(BlobStore& s) : obj_(s, "sched", 0x47534348u) {}
+    explicit DurableScheduleStorage(BlobStore& s) : obj_(s, "sched", 0x47534348u, "sched.head") {}
     void blockWrites() { blocked_ = true; }
     bool save(const ScheduleState& st) override { return !blocked_ && obj_.save(st); }
     LoadResult load(ScheduleState& st) { const LoadResult r = obj_.load(st); blocked_ = r == LoadResult::Corrupt; return r; } // as above

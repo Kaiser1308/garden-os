@@ -44,6 +44,11 @@ static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
 int main() {
+    { Env x; x.ls.has = x.ls.locked = true; x.s.begin(0);
+      x.s.raiseFault(FaultReason::BootCheck, 1);
+      assert(x.s.clearFault(2) == Status::SafetyFault && x.ls.saves == 0);
+      assert(x.s.unlock(3) == Status::SafetyFault && !x.f.energized);
+      PASS("a snapshot boot fault behind a persisted lock cannot be cleared"); }
     { Env x; uint32_t id;
       assert(x.e.state() == State::Locked && !x.f.on[0] && x.s.mode() == SafetyMode::Locked);
       assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 0, id) == Status::SystemLocked);
@@ -56,6 +61,7 @@ int main() {
       PASS("persistent lock survives reboot; recovery and unlock are separate acts"); }
     { Env x; x.ls.corrupt = true; x.s.begin(0);
       assert(x.s.mode() == SafetyMode::Fault && x.s.unlock(1) == Status::SafetyFault);
+      assert(x.s.clearFault(2) == Status::SafetyFault && x.ls.saves == 0);
       PASS("unreadable lock store fails closed"); }
     { Env x; x.bs.corrupt = true; x.b.begin(); x.s.begin(0);
       assert(x.s.mode() == SafetyMode::Fault && x.s.clearFault(1) == Status::SafetyFault);

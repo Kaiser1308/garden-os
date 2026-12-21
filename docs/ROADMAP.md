@@ -25,10 +25,10 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
 | #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Không mô phỏng được (không tạo được hàng đợi qua serial); chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
 | #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: chưa kiểm mất điện thật, chưa có API lịch | #7, #8 cho phần còn lại |
-| #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Lịch vượt giới hạn bị tắt. Nếu chưa ghi được lịch, lần sửa cấu hình tiếp theo phải ghi lại lịch thành công trước. Đã thử lỗi kéo dài qua reboot và ghi dở trên host. | #7, #8 cho phần còn lại |
+| #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Đã thêm xác nhận thế hệ và nội dung trên host.  Lịch vượt giới hạn bị tắt. Nếu chưa ghi được lịch, lần sửa cấu hình tiếp theo phải ghi lại lịch thành công trước. Đã thử lỗi kéo dài qua reboot và ghi dở trên host. | #7, #8 cho phần còn lại |
 | #19 request_id gửi lại có thể tưới lần hai | P1 | Đã sửa (2026-12-03), host test: trả 409 `REQUEST_ALREADY_PROCESSED`. Chỉ nhớ 8 mã gần nhất, mất khi reboot (docs/API_SPEC.md) | không |
 | #20 Hai job crypto tranh chấp | P1 | Đã sửa (2026-12-03): `WorkerSlot` nhận job bằng atomic; host test nhiều thread. CHƯA chạy trên hai lõi ESP32 thật | board thật (chủ sở hữu) |
-| #21 Lỗi đọc NVS bị coi là bản ghi trống | P1 | Lỗi đọc khoá hệ thống. Chặn nhánh tự xoá khi Arduino khởi tạo NVS lỗi. Đã thử mã lỗi bằng stub host, chưa thử phân vùng hỏng trên board. | #8 |
+| #21 Lỗi đọc NVS bị coi là bản ghi trống | P1 | Thiếu dấu xác nhận v2 hoặc sai CRC bản mới gây khóa boot.  Lỗi đọc khoá hệ thống. Chặn nhánh tự xoá khi Arduino khởi tạo NVS lỗi. Đã thử mã lỗi bằng stub host, chưa thử phân vùng hỏng trên board. | #8 |
 | #22 Mất bộ đếm ID làm trùng ID | P2 | Ghi hai bộ đếm A/B trước khi cấp ID. Nếu còn cấu hình nhưng mất cả hai bộ đếm, từ chối cấp ID. Xem giới hạn dữ liệu cũ bên dưới. | không |
 
 **Thứ tự đề xuất:** #15 → #3 → #4 (đang làm theo yêu cầu chủ sở hữu) → #1/#2 (P0 firmware) → #5/#6 hoàn thiện → #7/#8 → #9/#10 → #11/#12; #13/#14 song song khi chủ sở hữu cung cấp số đo.
@@ -359,3 +359,19 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 - Simulation PASS — `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh`, 15/15 trên esp32dev 160 MHz, mã nguồn đang sửa từ b17907f. SHA-256 firmware.factory.bin `39abbefd77a42ea83348fe5a1fbacdd6295a913690a25f6ead1bad515fdf5c48`. Kịch bản 07 kiểm NVS sẵn sàng sau hai lần reboot. Lỗi lưu chỉ được tiêm trên host.
 - LED bench BLOCKED — chưa được phép, không nạp firmware.
 - Hydraulic BLOCKED — chưa được phép, chỉ dùng LED.
+
+## #18, #21 — Ngăn khôi phục cấu hình và lịch cũ sau khi đã báo lưu thành công
+
+Đã tái hiện trên host. Đảo bit cuối `sched.b` khôi phục lịch đã xóa, đảo bit cuối `cfg.a` bật lại vùng và hạ revision 4 xuống 3. Hai ca đối chứng hỏng bản cũ không đổi trạng thái. Sau sửa, `tests/test_persist.cpp` đòi `Corrupt` qua hai lần khởi động, từ chối ghi và giữ nguyên byte khi mất, hỏng hoặc cắt ngắn bản mới hay dấu xác nhận. Có kiểm tra bản hợp lệ khác cùng thế hệ, nâng cấp và cắt điện giả lập trước hoặc giữa các lần ghi.
+
+- [littlefs](https://github.com/littlefs-project/littlefs/blob/master/DESIGN.md) dùng cặp metadata và revision để chọn bản hợp lệ. [SQLite pager](https://github.com/sqlite/sqlite/blob/master/src/pager.c) phân biệt cập nhật dữ liệu với hoàn tất journal. Ở đây vẫn ghi vào khe A/B cũ hơn, sau đó ghi riêng `cfg.head` hoặc `sched.head` gồm thế hệ và CRC32 của toàn ảnh gồm cả header. Chỉ trả thành công sau lần ghi thứ hai.
+- Mỗi lần lưu kiểm tra lại kho trước khi ghi. Bản mới ghi dở không còn hợp lệ thì vẫn dùng bản trước nếu khớp dấu. Nếu bản mới đủ byte nhưng dấu cũ, thiếu hay hỏng, khóa để kiểm tra. Không dùng bản cũ chỉ vì CRC riêng của nó đúng. Khe không đọc được cũng gây lỗi. Không thay đổi định dạng các kho khác.
+- Cả hai khe và dấu cùng vắng được coi là trống. Bản v1 còn nguyên không có dấu đọc được như trước, chỉ chuyển sang v2 khi sửa. Không hạ firmware sau khi nâng cấp. Không thể phát hiện lịch sử đã mất trước nâng cấp, mất đồng thời mọi bằng chứng hoặc hoàn nguyên toàn phân vùng. CRC chỉ phát hiện lỗi ngẫu nhiên. Cần đo chi phí đọc lại và thêm một lần ghi NVS trên thiết bị.
+- Khi boot lỗi, giữ OFF, chặn sửa cấu hình và lịch, từ chối clearfault cả khi đã có khóa khác. Giữ bản sao phân vùng để điều tra, không xóa hoặc tự tạo lại dấu. Chỉ phục hồi từ dữ liệu mới nhất đã đối chiếu, khởi động lại và kiểm tra trước khi xóa lỗi và mở khóa tường minh. Không phát lại tác vụ. Ca 08 kiểm revision 5 trước và sau reboot. Lỗi bit và mất key chỉ tiêm trên host.
+### #18 và #21 — Dấu xác nhận cho cấu hình và lịch, 21-12-2026
+
+- Host unit PASS `sh tests/run.sh` (228 dòng PASS), runner 35/35.
+- ESP32 build PASS `pio run` cho esp32dev và esp32dev_240_diag.
+- Simulation đang chạy riêng bằng `VELXIO_CONTAINER=velxio-815 VELXIO_PORT=3195 sh simulation/run.sh`.
+- Bàn LED BLOCKED, chưa được duyệt.
+- Thủy lực BLOCKED, chưa được duyệt.

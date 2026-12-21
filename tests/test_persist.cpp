@@ -37,6 +37,75 @@ static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
 int main() {
+    for (auto key : {"cfg.head", "sched.head"}) {
+        for (bool tear : {false, true}) {
+            Mem disk;
+            ConfigState c{}; ScheduleState st{};
+            DurableConfigStorage cs(disk); DurableScheduleStorage ss(disk);
+            assert(cs.save(c) && ss.save(st));
+            (tear ? disk.tearKey : disk.failKey) = key;
+            ++c.revision; ++st.nextId;
+            const bool config = key[0] == 'c';
+            assert(!(config ? cs.save(c) : ss.save(st)));
+            disk.tearKey.clear(); disk.failKey.clear();
+            const auto before = disk.m;
+            DurableConfigStorage rc(disk); DurableScheduleStorage rs(disk);
+            if (config) assert(rc.load(c) == LoadResult::Corrupt && !rc.save(c));
+            else assert(rs.load(st) == LoadResult::Corrupt && !rs.save(st));
+            assert(disk.m == before);
+        }
+    }
+    PASS("cut or short commit proof after complete payload blocks recovery and edits");
+    { Mem disk; ConfigState c{}; ScheduleState st{};
+      DurableObject<ConfigState> legacyConfig(disk, "cfg", 0x47434647u);
+      DurableObject<ScheduleState> legacySchedules(disk, "sched", 0x47534348u);
+      c.revision = 7; st.nextId = 9;
+      assert(legacyConfig.save(c) && legacySchedules.save(st));
+      const auto original = disk.m;
+      DurableConfigStorage cs(disk); DurableScheduleStorage ss(disk);
+      assert(cs.load(c) == LoadResult::Ok && ss.load(st) == LoadResult::Ok && disk.m == original);
+      assert(cs.save(c) && ss.save(st));
+      DurableConfigStorage rc(disk); DurableScheduleStorage rs(disk);
+      assert(rc.load(c) == LoadResult::Ok && c.revision == 7);
+      assert(rs.load(st) == LoadResult::Ok && st.nextId == 9);
+      Mem alternate; alternate.m = original;
+      ++c.revision;
+      assert(DurableConfigStorage(alternate).save(c));
+      disk.m["cfg.b"] = alternate.m.at("cfg.b");
+      assert(rc.load(c) == LoadResult::Corrupt);
+      PASS("legacy snapshots migrate on edit and another valid payload at the same generation is refused"); }
+    { Mem disk; char d[kIdLen], z[kIdLen], a[kIdLen];
+      { Boot b(disk);
+        assert(b.m.createDevice(DeviceInput{"V", 0, true}, d) == Status::Ok);
+        assert(b.m.createZone(ZoneInput{"A", "", "", d, true, 5, 30, 120, 3}, z) == Status::Ok);
+        assert(b.sc.add(ScheduleInput{z, 127, 360, 10, true}, a) == Status::Ok);
+        assert(b.sc.remove(a) == Status::Ok);
+        assert(b.m.updateZone(z, ZoneInput{"A", "", "", d, false, 5, 30, 120, 3}, b.m.revision()) == Status::Ok);
+        assert(b.m.revision() == 4); }
+      for (auto key : {"sched.b", "cfg.a", "sched.head", "cfg.head"}) {
+          for (int mode = 0; mode < 3; ++mode) {
+              Mem bad = disk;
+              if (!mode) bad.m.at(key).back() ^= 1;
+              else if (mode == 1) bad.m.erase(key);
+              else bad.m.at(key).resize(5);
+              const auto evidence = bad.m;
+              for (int reboot = 0; reboot < 2; ++reboot) {
+                  if (*key == 's') {
+                      DurableScheduleStorage ss(bad); ScheduleState st{};
+                      assert(ss.load(st) == LoadResult::Corrupt && !ss.save(st));
+                  } else {
+                      DurableConfigStorage cs(bad); ConfigState c{};
+                      assert(cs.load(c) == LoadResult::Corrupt && !cs.save(c));
+                  }
+                  assert(bad.m == evidence);
+              }
+          }
+      }
+      disk.m.at("sched.a").back() ^= 1;
+      disk.m.erase("cfg.b");
+      Boot b(disk);
+      assert(!b.sc.find(a) && !b.m.zoneAt(0)->enabled && b.m.revision() == 4 && !b.f.energize_);
+      PASS("acknowledged schedule deletion and zone disable survive older slot loss or fail closed"); }
     { Mem disk; char dev[kIdLen], zone[kIdLen];
       { Boot b(disk);
         assert(b.m.createDevice(DeviceInput{"V", 0, true}, dev) == Status::Ok);

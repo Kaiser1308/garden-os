@@ -266,3 +266,10 @@ Earlier verification (6146c46 unless dated otherwise):
 - On-device bare-board serial smoke test (authorized by owner, 2026-12-20, commit 6146c46, env esp32dev LED-only on /dev/ttyUSB0, ESP32-D0WD-V3 rev v3.1, 4 MB Flash, 160 MHz): PASS — boot LOCKED outputs=OFF, WDT init=259 reconf=0 add=0 subscribed=1 armed=1 (no task-not-found error), GPIO34 fail-closed stop=1 latched=1, STACK_FREE_MIN 12688, time valid=0 state=no_device, CRYPTO selftest=PASS rng_source=READY rng=OK health=OK, cryptobench 10000 = 1616 ms, NVS CONFIG zones=2 devices=2 rev=5 persisted across reboot. Bare DevKit only: no external LEDs, STOP switch, DS3231, Wi-Fi/HTTP, relays or valves tested.
 - LED bench (wired LEDs + STOP switch + latency) / hydraulic: not performed
 - Web page in Chromium against the firmware core on a PC (simulation/web/ui.test.mjs, 2026-12-04): 7/7 PASS (not re-run in this audit; web/index.html unchanged; simulation/web/server.cpp compiled cleanly with -Wall -Wextra -Werror). Not served from a board.
+### #18 và #21 — Dấu xác nhận cho cấu hình và lịch, 21-12-2026
+
+- Host unit PASS `sh tests/run.sh` (228 dòng PASS), runner 35/35.
+- ESP32 build PASS `pio run` cho esp32dev và esp32dev_240_diag.
+- Simulation đang chạy riêng bằng `VELXIO_CONTAINER=velxio-815 VELXIO_PORT=3195 sh simulation/run.sh`.
+- Bàn LED BLOCKED, chưa được duyệt.
+- Thủy lực BLOCKED, chưa được duyệt.

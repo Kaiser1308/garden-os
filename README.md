@@ -1,4 +1,11 @@
 # Garden OS — Agent Handoff
+### #18 và #21 — Dấu xác nhận cho cấu hình và lịch, 21-12-2026
+
+- Host unit PASS `sh tests/run.sh` (228 dòng PASS), runner 35/35.
+- ESP32 build PASS `pio run` cho esp32dev và esp32dev_240_diag.
+- Simulation đang chạy riêng bằng `VELXIO_CONTAINER=velxio-815 VELXIO_PORT=3195 sh simulation/run.sh`.
+- Bàn LED BLOCKED, chưa được duyệt.
+- Thủy lực BLOCKED, chưa được duyệt.
 
 Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2026-12-02. Source hiện tại: v0.1.0-alpha, đã có engine, config, queue/scheduler, budget, safety, storage, API service, HTTP parser, crypto, gateway và mô phỏng Velxio (M0–M6c, xem trạng thái bên dưới); chỉ thử LED trên ESP32-WROOM (chưa thử board thật). Tài liệu V1 là thiết kế mục tiêu, không phải các chức năng đã code xong.
 

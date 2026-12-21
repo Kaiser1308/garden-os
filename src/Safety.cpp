@@ -8,6 +8,7 @@ void SafetySupervisor::begin(uint32_t now) {
     fault_ = false; reason_ = FaultReason::None; stopLatched_ = false; haveLast_ = false; wasRunning_ = false;
     bool locked = false;
     const LoadResult lr = lock_.load(locked);
+    bootFailed_ = lr == LoadResult::Corrupt;
     if (lr == LoadResult::Corrupt || (lr == LoadResult::Ok && locked)) { fault_ = true; reason_ = FaultReason::BootCheck; }
     if (budget_ && budget_->faulted()) { fault_ = true; reason_ = FaultReason::BootCheck; }
     if (stop_.asserted()) { stopLatched_ = true; }   // STOP held at boot: needs release + rearm
@@ -16,6 +17,7 @@ void SafetySupervisor::begin(uint32_t now) {
 }
 
 void SafetySupervisor::raiseFault(FaultReason why, uint32_t now) {
+    if (why == FaultReason::BootCheck) bootFailed_ = true; // even behind another fault
     tasks_.emergencyStop(now);       // lock first: outputs off, queue flushed (every call, even when already faulted)
     if (fault_) return;              // already faulted: keep the first reason; no repeated NVS write or log entry per loop pass
     fault_ = true; reason_ = why;
@@ -67,7 +69,7 @@ Status SafetySupervisor::rearm(uint32_t now) {
 Status SafetySupervisor::clearFault(uint32_t now) {
     if (stop_.asserted()) return Status::StopActive;
     if (!engine_.outputsInactive()) return Status::OutputActive;     // never clear the latch/fault while readback shows an output on
-    if (!wdt_.armed()) return Status::SafetyFault;                   // cannot recover while the watchdog is not protecting the loop
+    if (bootFailed_ || !wdt_.armed()) return Status::SafetyFault; // failed boot requires a clean restart
     if (budget_ && budget_->faulted()) return Status::SafetyFault; // budget has its own explicit recovery
     if (!lock_.save(false)) return Status::StorageError;           // stay faulted if not durable
     fault_ = false; reason_ = FaultReason::None; stopLatched_ = false;

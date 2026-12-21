@@ -74,6 +74,7 @@ private:
     IrrigationEngine& engine_; TaskManager& tasks_; LockStore& lock_; StopInput& stop_; HardwareWatchdog& wdt_;
     const DailyBudget* budget_;
     bool fault_ = true;           // until begin() proves otherwise
+    bool bootFailed_ = true; // explicit boot failure cannot be cleared in this boot
     FaultReason reason_ = FaultReason::BootCheck;
     EventLog* log_ = nullptr;
     bool stopLatched_ = false, haveLast_ = false, wasRunning_ = false;
