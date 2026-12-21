@@ -93,7 +93,7 @@ Diode (đầu có vạch nối phía +): **D1** giữa hai dây van 1, **D2** gi
 
 ## Sau khi nhấn STOP
 1. Nhả STOP.
-2. Tắt nguồn 12V vài giây rồi bật lại (hoặc gõ `rearm` qua USB).
+2. Gõ `rearm` qua USB. Sau mỗi lần khởi động cũng cần bước này.
 3. Nhấn nút BẬT.
 4. Mở khóa trên web.
 

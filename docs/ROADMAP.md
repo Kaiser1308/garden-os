@@ -1,5 +1,40 @@
 # Implementation roadmap
 
+## Tích hợp LED #24–42 · 21-12-2026
+
+Bảng này thay thế trạng thái lịch sử bên dưới. Chưa nghiệm thu triển khai. Kết quả từng lượt và mã băm nằm trong mô tả PR để đối chiếu đúng commit. Bàn LED BLOCKED và thủy lực BLOCKED, cần chủ sở hữu duyệt riêng.
+
+| Issue | Bằng chứng và phạm vi | Còn mở |
+|---|---|---|
+| #1 | test_safety, test_watchdog, ca 12–13 và 16 kiểm STOP, rearm, giữ IDLE0 | Đo GPIO34 khi bận flash, thử bộ cắt độc lập |
+| #2 | test_budget, test_clock, ca 14–15 kiểm giờ lùi và hạn mức chung | Chốt NTP, thử DS3231 mất nguồn, xác định hạn mức thực |
+| #5 | test_crypto, test_gateway, ca 10–11 kiểm cấp Admin và dọn job muộn | Login QEMU FAIL, thử entropy và phục hồi trên board |
+| #6 | socket_api.py và test_gateway kiểm client chậm, reconnect, STOP có phiên khi chờ login, kể cả lúc millis() quay về 0 | Đo Wi-Fi, heap, stack và độ trễ khi tranh khóa |
+| #7 | config_socket.py và test_api kiểm quyền, revision, tên máy, CRUD lịch | Chốt cài đặt ghi được, kiểm LAN |
+| #8 | journal_host.py kiểm SQLite tùy chọn trên host | Log ESP32 còn ở RAM, cần cursor bền, đo hao mòn |
+| #9 | ui.test.mjs kiểm điện thoại, mất mạng, phản hồi cũ sau STOP | Kiểm khả năng tiếp cận và tải trang từ board |
+| #10 | ui.test.mjs kiểm hai Admin và mất vùng đang sửa | Hoàn thiện chẩn đoán và quản trị log |
+| #12 | web-server --stop-trace dùng giờ ảo và lõi C++ | Cần kịch bản nhiều ngày kết hợp lỗi mạng, nguồn và giờ |
+| #13 | BENCH_WIRING.md, VALVE_WIRING.md là bản nháp | Chốt model, linh kiện và số đo hiện trường |
+| #14 | TEST_PLAN.md quy định cổng triển khai, giữ guard LED | BLOCKED thử điện và nước |
+| #16 | runner.test.mjs và ca 16 kiểm cạnh ON sau STOP, USB cũ | Đo cạnh thật và tái hiện lỗi chập chờn |
+| #17 | test_persist và socket_api.py kiểm DELETE ghi dở, khởi động lại | Thử cắt nguồn giữa các lần ghi |
+| #18 | test_storage, test_persist kiểm tham chiếu, CRC và revision | Xác minh phục hồi nhiều kho trên flash |
+| #19 | test_api và socket_api.py kiểm start/run, lỗi ngân sách, hàng đầy giả lập và đẩy lịch sử | Chỉ nhớ 8 mã trong một lần boot, cần quyết định có mở rộng không |
+| #20 | test_crypto kiểm tranh chấp worker và kết quả muộn | Đo tải đa lõi trên board |
+| #21 | test_nvs và test_storage kiểm lỗi đọc, chặn tự xóa và ảnh sai CRC | Chốt quy trình phục hồi thủ công |
+| #22 | test_persist kiểm dự phòng bộ đếm và từ chối khi mất lịch sử | Thử mất điện khi cấp ID |
+
+**#43 · Hết hạn phiên.** Phiên không hoạt động đủ 1.800.000 ms hết hạn ngay cả khi không có yêu cầu nào qua nhiều vòng đếm 32 bit. Host dùng steady_clock, ESP32 dùng esp_timer_get_time() đổi sang mili giây. Không quét nền. Kiểm thử hai luồng dùng thời gian giả, dừng đăng nhập trước khi lấy khóa phiên và cho STOP kiểm tra token khi tick 32 bit về 0. Còn 1 ms thì hủy A và B. Đúng hạn, sau 2^32 ms hoặc 3 × 2^32 + 17 ms thì trả 401 và không can thiệp hàng đợi. Kiểm riêng việc thu hồi chỗ trong bảng đầy sau hai vòng. Không thay đổi bộ đếm giới hạn đăng nhập sai hay lịch tưới.
+
+**P0 #43 · STOP khi đăng nhập.** Trên 74513134, đăng nhập lấy mốc 1000 ms rồi STOP cập nhật phiên ở 1001 ms. Phép trừ unsigned xóa nhầm phiên, trả 401 và cho B bật sau A. Cả loginComplete và check đọc đồng hồ đơn điệu 64 bit trong khóa phiên. STOP nhả khóa phiên trước khi chờ khóa firmware. Hai ca stopDuringLogin trong tests/test_gateway.cpp kiểm mốc trên và UINT32_MAX → 0, yêu cầu OFF, hủy hàng đợi và khóa trước khi nhả bộ cắt, đồng thời kiểm hết hạn thật. Ca Velxio 10 kiểm chân B khi băm và STOP qua serial. Tranh chấp phiên HTTP chỉ được tái hiện trên host.
+
+**Nâng và hạ phiên bản.** Trước #38, hỏng CRC có thể làm sống lại lịch đã xóa hoặc vùng đã tắt. Giữ cả sched.mark và dấu xác nhận cfg.head, sched.head của ảnh v2. Đọc v1 nguyên vẹn và chuyển khi ghi. Firmware cũ có thể bỏ qua dấu mới, chọn dữ liệu cũ hoặc từ chối đọc. Không hạ cấp trực tiếp. Giữ ảnh NVS để đối chiếu cấu hình, lịch, ID, tài khoản và ngân sách trước khi phục hồi ở trạng thái khóa. Không tự xóa kho.
+
+**Giới hạn mô phỏng.** Trên ảnh đo riêng trước tích hợp, login qua gateway QEMU trả 503 sau khoảng 3 giây, băm xong muộn. STOP có phiên trả 200 khi đang chờ. Giữ nguyên timeout và số vòng băm. Bộ 16 ca không thử đăng nhập Wi-Fi. Ca 11 từng panic khi cache bị tắt lúc ghi tài khoản, ca 16 từng không bắt được USB cũ qua STOP. Chạy lại có lúc đạt, chưa rõ nguyên nhân. Runner giữ FAIL và thu thêm UART 5 giây sau crash.
+
+**Tái lập.** Chạy `sh tests/run.sh` (gồm SQLite), `sh tests/socket.sh`, `python3 tests/config_socket.py`, `sh simulation/web/run.sh --stop-trace`, `sh simulation/web/run.sh --test-stop`, `node simulation/web/ui.test.mjs` với Playwright và Chromium, `node --test simulation/test/*.test.mjs`, `pio run` cho cả hai profile rồi `sh simulation/run.sh` cho 160 MHz.
+
 Status 2026-12-02 (commit 01d4fda): M0–M3 host-tested; M4a/M4b safety + M5a/M5b storage host-tested; M5c boot wiring in firmware (supervisor, queue, scheduler, NVS config/schedule/lock stores, task watchdog) verified in simulation; M6a API service, M6b-1 HTTP parser, M6b-2 crypto adapters, M6c gateway/provisioning/network task done at host + build + simulation level. Latest verified (2026-12-02, Issue #1 branch): `pio run -e esp32dev` PASS, simulation 15/15 PASS (2026-12-03, esp32dev binary, 160 MHz; includes physical STOP scenarios 12/13; simulation only, no Wi-Fi/HTTP; older 11/11 esp32dev_sim figures below are historical). Physical STOP GPIO34 is now read in firmware (bench-only, fail-closed, never auto-resumes; not measured on hardware). DS3231 clock and daily budget are attached (#2, not run on hardware); NTP is not. No hardware or hydraulic trials. The per-milestone reports below are historical (written at the time; later notes supersede them).
 
 ## Issue map và thứ tự phụ thuộc (cập nhật 2026-12-03)

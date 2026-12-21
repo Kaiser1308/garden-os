@@ -1,5 +1,9 @@
 # Garden OS — Agent Handoff
 
+**Draft #43 · Hết hạn phiên sau 30 phút** · Host PASS (271 dòng PASS), ESP32 PASS 160/240 MHz. Kiểm thử nhiều vòng đếm dùng đồng hồ giả trên host. LED-bench BLOCKED, thủy lực BLOCKED. [Phạm vi kiểm thử](docs/ROADMAP.md).
+
+**Bản tích hợp LED #24–42** · [Trạng thái 18 issue, giới hạn và cách kiểm tra](docs/ROADMAP.md). Các số liệu bên dưới thuộc phiên bản trước. Chưa duyệt phần cứng.
+
 Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2026-12-02. Source hiện tại: v0.1.0-alpha, đã có engine, config, queue/scheduler, budget, safety, storage, API service, HTTP parser, crypto, gateway và mô phỏng Velxio (M0–M6c, xem trạng thái bên dưới); chỉ thử LED trên ESP32-WROOM (chưa thử board thật). Tài liệu V1 là thiết kế mục tiêu, không phải các chức năng đã code xong.
 
 ## Bắt đầu
@@ -19,6 +23,7 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 ### Ma trận kiểm thử (báo riêng từng dòng, PASS / FAIL / BLOCKED)
 | Loại | Lệnh | Kết quả (xem ngày/phiên bản từng dòng) | Ghi chú |
 |---|---|---|---|
+| #43 · STOP khi đăng nhập (21-12-2026) | `sh tests/run.sh`, `pio run`, `sh simulation/run.sh` | PASS host (27 ca gateway), hai bản build, Velxio 160 MHz 16/16 | Chưa đo trên phần cứng. Các dòng bên dưới là kết quả lịch sử. |
 | Host unit | `sh tests/run.sh` | **PASS 217 case / 13 suite** (11 engine, 26 config, 33 tasks, 21 budget, 26 safety, 22 storage, 14 persist, 23 api, 8 http, 9 crypto, 8 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
 | Build ESP32 | `pio run -e esp32dev` (160 MHz) & `pio run -e esp32dev_240_diag` | **PASS**; RAM 24.1% (78808 / 327680 B), Flash 81.4% (1066328 / 1310720 B); 0 cảnh báo `-Wall -Wextra` | Flash còn ít chỗ |
 | Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 15/15** (kịch bản 07 qua hai lần reboot; gồm STOP vật lý 12, 13 và RTC/giới hạn ngày 14, 15; container tự khởi động từ trạng thái dừng; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |

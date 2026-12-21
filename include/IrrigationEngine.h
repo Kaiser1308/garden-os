@@ -3,11 +3,18 @@
 namespace garden {
 enum class State { Idle, Running, Locked };
 enum class Result { Ok, InvalidZone, InvalidDuration, Busy, Locked };
+class SoftwareCutoff {
+public:
+    virtual uint64_t commandGeneration() const = 0; // zero inhibits USB controls
+    virtual void hold() = 0;
+    virtual void release() = 0;
+};
 class Output {
 public:
     virtual ~Output() = default;
     virtual void allOff() = 0;
     virtual void energize(uint8_t zone) = 0;
+    virtual bool startTimed(uint8_t zone, uint32_t, uint32_t) { energize(zone); return true; }
     // Reads back the driven pad level of every output. NOT proof the valve is closed or water stopped: it only
     // shows the controller is no longer commanding any output on.
     virtual bool allInactive() const = 0;

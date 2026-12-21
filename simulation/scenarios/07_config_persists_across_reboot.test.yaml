@@ -3,9 +3,13 @@ version: 1
 author: 'Garden OS'
 steps:
   - wait-serial: 'GARDEN_OS_BOOT'
+  - wait-serial: 'NVS ready'
   - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - wait-serial: 'CONFIG_NAME default'
   - write-serial: "bench on\n"
   - wait-serial: 'BENCH on'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
   - write-serial: "a 20\n"
@@ -18,7 +22,9 @@ steps:
   - write-serial: "reboot\n"
   - wait-serial: 'REBOOTING'
   - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'NVS ready'
   - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - wait-serial: 'CONFIG_NAME default'
   - delay: 500ms
   - expect-pin:
       part-id: esp
@@ -30,6 +36,8 @@ steps:
       value: 0
   - write-serial: "status\n"
   - wait-serial: 'LOCKED zone=-'
+  - write-serial: "rearm\n"
+  - wait-serial: 'OK rearmed'
   - write-serial: "a 5\n"
   - wait-serial: 'LOCKED'
   - write-serial: "bench on\n"
@@ -50,4 +58,6 @@ steps:
   - write-serial: "reboot\n"
   - wait-serial: 'REBOOTING'
   - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'NVS ready'
   - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - wait-serial: 'CONFIG_NAME default'

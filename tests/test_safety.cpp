@@ -37,13 +37,49 @@ struct Env {
         e.begin(); e.unlock();
         assert(m.createDevice(DeviceInput{"V1", 0, true}, d1) == Status::Ok);
         assert(m.createZone(ZoneInput{"A", "", "", d1, true, 10, 30, 100, 3}, z1) == Status::Ok);
-        b.begin(); s.begin(0);
+        b.begin(); s.begin(0); assert(s.rearm(0) == Status::Ok);
     }
 };
 static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
 int main() {
+    { Env x; x.ls.has = x.ls.locked = true; x.s.begin(0);
+      x.s.raiseFault(FaultReason::BootCheck, 1);
+      assert(x.s.clearFault(2) == Status::SafetyFault && x.ls.saves == 0);
+      assert(x.s.unlock(3) == Status::SafetyFault && !x.f.energized);
+      PASS("a snapshot boot fault behind a persisted lock cannot be cleared"); }
+    { Env x; uint32_t id;
+      x.s.raiseFault(FaultReason::BootCheck, 1);
+      assert(x.s.clearFault(2) == Status::SafetyFault && x.ls.locked && x.ls.saves == 1);
+      assert(x.s.rearm(3) == Status::Ok && x.s.unlock(4) == Status::SafetyFault);
+      assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 5, id) == Status::SystemLocked && !x.f.energized);
+      PASS("BootCheck cannot be cleared with usable zone data still in RAM"); }
+    { Env x; uint32_t id;
+      x.stop.down = true; x.s.poll(1); x.stop.down = false;
+      assert(x.s.unlock(2) == Status::StopActive && x.s.clearFault(3) == Status::Ok);
+      assert(x.ls.saves == 0 && x.s.unlock(4) == Status::StopActive);
+      assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 5, id) != Status::Ok && x.f.energized == 0);
+      assert(x.s.rearm(6) == Status::Ok && x.e.state() == State::Locked);
+      assert(x.s.unlock(7) == Status::Ok && x.f.energized == 0);
+      assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 8, id) == Status::Ok && x.f.on[0]);
+      PASS("clearfault cannot substitute for rearm; only a fresh start energizes"); }
+    { Env x; uint32_t id;
+      x.s.raiseFault(FaultReason::Manual, 1);
+      x.s.raiseFault(FaultReason::BootCheck, 2);
+      assert(x.s.clearFault(3) == Status::SafetyFault && x.ls.locked && x.ls.saves == 1);
+      assert(x.s.unlock(4) == Status::SafetyFault);
+      assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 5, id) != Status::Ok && !x.f.energized);
+      x.s.begin(6); // successful boot checks, durable lock still set
+      assert(x.s.clearFault(7) == Status::Ok && x.s.unlock(8) == Status::StopActive);
+      assert(x.s.rearm(9) == Status::Ok && x.s.unlock(10) == Status::Ok);
+      PASS("failed boot behind another fault requires a clean boot and explicit recovery"); }
+    { Env x; assert(x.s.unlock(1) == Status::Ok);
+      x.stop.down = true; assert(x.s.clearFault(2) == Status::StopActive);
+      x.stop.down = false; x.s.begin(3);
+      assert(x.s.unlock(4) == Status::StopActive && x.s.rearm(5) == Status::Ok);
+      x.f.stuck = true; assert(x.s.unlock(6) == Status::OutputActive && x.e.state() == State::Locked);
+      PASS("reset after release cannot bypass rearm; unlock checks both pads again"); }
     { Env x; uint32_t id;
       assert(x.e.state() == State::Locked && !x.f.on[0] && x.s.mode() == SafetyMode::Locked);
       assert(x.q.enqueue(x.z1, 5, TaskSource::Manual, 0, id) == Status::SystemLocked);
@@ -52,10 +88,11 @@ int main() {
     { Env x; x.ls.has = true; x.ls.locked = true; x.s.begin(0);
       assert(x.s.mode() == SafetyMode::Fault && x.s.unlock(1) == Status::SafetyFault && x.e.state() == State::Locked);
       assert(x.s.clearFault(2) == Status::Ok && x.e.state() == State::Locked && !x.ls.locked); // clear != unlock
-      assert(x.s.unlock(3) == Status::Ok);
+      assert(x.s.unlock(3) == Status::StopActive && x.s.rearm(4) == Status::Ok && x.s.unlock(5) == Status::Ok);
       PASS("persistent lock survives reboot; recovery and unlock are separate acts"); }
     { Env x; x.ls.corrupt = true; x.s.begin(0);
       assert(x.s.mode() == SafetyMode::Fault && x.s.unlock(1) == Status::SafetyFault);
+      assert(x.s.clearFault(2) == Status::SafetyFault && !x.ls.saves);
       PASS("unreadable lock store fails closed"); }
     { Env x; x.bs.corrupt = true; x.b.begin(); x.s.begin(0);
       assert(x.s.mode() == SafetyMode::Fault && x.s.clearFault(1) == Status::SafetyFault);
@@ -88,7 +125,7 @@ int main() {
       assert(x.s.clearFault(30) == Status::OutputActive);
       assert(x.s.mode() == SafetyMode::Fault && x.s.stopLatched() && x.s.unlock(31) == Status::SafetyFault);
       x.f.stuck = false;
-      assert(x.s.clearFault(40) == Status::Ok && x.s.mode() == SafetyMode::Locked && !x.s.stopLatched());
+      assert(x.s.clearFault(40) == Status::Ok && x.s.mode() == SafetyMode::Locked && x.s.stopLatched());
       PASS("clearFault refused while output readback is active; ok once inactive"); }
     { Env x; x.stop.down = true; x.s.begin(0);
       assert(x.s.stopLatched() && x.s.unlock(1) == Status::StopActive && x.s.rearm(1) == Status::StopActive);

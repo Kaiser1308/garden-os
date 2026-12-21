@@ -23,6 +23,7 @@ Board `esp32dev` là giả định cho DevKit ESP32 cổ điển, không phải 
 | Lệnh | Hành vi |
 |---|---|
 | status | Xem LOCKED/IDLE/RUNNING, khu vực, thời gian còn lại |
+| rearm | Sau khởi động hoặc STOP, nhả STOP và kiểm tra cả hai đầu ra đã tắt. Vẫn khóa sau lệnh này. |
 | unlock | Mở khóa thử nghiệm sau boot/lock; không tự tiếp tục phiên cũ |
 | a 5 | LED A sáng 5 giây (1–60 giây) |
 | b 10 | LED B sáng 10 giây |
@@ -38,12 +39,12 @@ Board `esp32dev` là giả định cho DevKit ESP32 cổ điển, không phải 
 | budget_recover | Bỏ bản ghi giới hạn ngày bị hỏng; quên lượng đã tưới hôm nay |
 | stack | In `STACK_FREE_MIN n`: stack trống tối thiểu của loop task |
 
-Mỗi lần boot đều LOCKED, cần unlock chủ động. Không nhận yêu cầu mới khi đang chạy. Không có hàng đợi ở bản này. Gửi mỗi lệnh trên một dòng. Với `!`, kết thúc bằng newline trước khi gửi lệnh tiếp. Nếu TX buffer đầy, phản hồi có thể bị bỏ qua; hỏi status lại.
+Mỗi lần boot đều LOCKED, cần `rearm` rồi `unlock` chủ động. Không nhận yêu cầu mới khi đang chạy. Không có hàng đợi ở bản này. Gửi mỗi lệnh trên một dòng. Với `!`, kết thúc bằng newline trước khi gửi lệnh tiếp. Nếu TX buffer đầy, phản hồi có thể bị bỏ qua; hỏi status lại.
 
 ## 4. Kiểm thử
 Chạy `sh tests/run.sh` trên Linux/macOS hoặc môi trường có C++ compiler tương thích. Test kiểm tra logic engine giả lập, không kiểm tra GPIO vật lý, Serial, toolchain ESP32 hay khả năng đóng van.
 
-Thử trên board (không có DS3231 thì gõ `bench on` trước mỗi lần `unlock` đầu tiên sau boot): status (LOCKED), a 5 (từ chối), unlock, a 5 (LED A sáng), b 5 ngay trong 5 giây (BUSY), đợi LED tắt, b 10, stop, lock, a 5 (từ chối), unlock, b 10 rồi nhấn EN/reset (cả LED tắt, LOCKED). Thử `!` trong lúc LED sáng.
+Thử trên board (không có DS3231 thì gõ `bench on` trước mỗi lần `unlock` đầu tiên sau boot): status (LOCKED), a 5 (từ chối), rearm, unlock, a 5 (LED A sáng), b 5 ngay trong 5 giây (BUSY), đợi LED tắt, b 10, stop, lock, a 5 (từ chối), unlock, b 10 rồi nhấn EN/reset (cả LED tắt, LOCKED). Thử `!` trong lúc LED sáng.
 
 ## 5. Giới hạn và bước tiếp theo
 - `millis()` dùng để đo thời lượng; engine không dùng delay. Deadline được kiểm tra trong loop, không bảo đảm thời gian đóng độc lập nếu CPU treo. Chưa có watchdog chuyên biệt hoặc ngắt nguồn vật lý.

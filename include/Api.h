@@ -1,4 +1,5 @@
 #pragma once
+#include <mutex>
 // M6a: transport-independent REST service (docs/API_SPEC.md). No HTTP server, no heap, no blocking, no GPIO.
 // A transport (M7/M8: ESP32 HTTP server on the trusted LAN only) fills ApiRequest, calls ApiService::handle() from the
 // single main-loop context, and writes the response. Handlers only call the services that already enforce the safety
@@ -17,6 +18,7 @@ constexpr const char* kFirmwareVersion = "0.1.0-alpha";
 constexpr size_t kApiBodyMax = 8192;     // request body cap (413 above)
 constexpr size_t kApiRespMax = 4096;
 constexpr size_t kMaxUsers = 4;
+constexpr size_t kAuthCapacity = kMaxUsers + 1; // extra slot only for a legacy store with four operators
 constexpr size_t kMaxSessions = 4;
 constexpr size_t kUserNameMax = 15;
 constexpr size_t kPasswordMin = 8, kPasswordMax = 64;
@@ -44,7 +46,7 @@ public:
 };
 
 struct AuthUser { char name[kUserNameMax + 1]; uint8_t role; uint8_t version; uint32_t iterations; uint8_t salt[16]; uint8_t hash[32]; };
-struct AuthState { uint32_t count; AuthUser users[kMaxUsers]; };
+struct AuthState { uint32_t count; AuthUser users[kAuthCapacity]; };
 class AuthStore { public: virtual ~AuthStore() = default; virtual bool save(const AuthState& s) = 0; }; // durable before success is reported
 // Result of the password-hash phase of a login, computed OUTSIDE any lock (see Gateway.h).
 struct LoginPre { Status st; uint8_t hash[32]; };
@@ -52,6 +54,8 @@ struct LoginPre { Status st; uint8_t hash[32]; };
 class AuthService {
 public:
     AuthService(PasswordHasher& h, RandomSource& r, uint32_t iterations = 10000) : hasher_(h), rng_(r), iterations_(iterations) {}
+    // Configure once before serving requests. Clock must never acquire the firmware lock.
+    void setSessionClock(uint64_t (*clock)()) { if (clock) sessionClock_ = clock; }
     // Provisioning (not exposed through the API in M6a). Name 1..15 of [A-Za-z0-9_.-], password 8..64 printable.
     Status addUser(const char* name, const char* password, Role role);
     // Two-phase variants: the expensive hash happens between the phases, outside any lock / off the loop task.
@@ -61,20 +65,26 @@ public:
     Status loginComplete(const char* name, const uint8_t (&hash)[32], uint32_t now, char (&token)[33], Role& role);
     Status loginReject(uint32_t now); // counts an invalid-length password as a failed login (401, not 503)
     void setStore(AuthStore* s) { store_ = s; }
+    static bool validSnapshot(const AuthState& s);
     Status restore(const AuthState& s);   // validates untrusted snapshot; leaves current users untouched on failure
     // Ok: token (33 bytes incl NUL), role. InvalidPayload bad credentials; Busy = rate limited; StorageError = no entropy / full.
     Status login(const char* name, const char* password, uint32_t now, char (&token)[33], Role& role);
     void logout(const char* token);
     // Role::None when unknown/expired. Refreshes the idle timer.
-    Role check(const char* token, uint32_t now);
+    Role check(const char* token);
+    bool hasAdmin() const;
     size_t userCount() const { return userCount_; }
 private:
     typedef AuthUser User;
     AuthStore* store_ = nullptr;
     bool persist();
-    struct Session { bool used; char token[33]; Role role; uint32_t lastMs; };
+    bool canAppend(Role role) const;
+    struct Session { bool used; char token[33]; Role role; uint64_t lastMs; };
     PasswordHasher& hasher_; RandomSource& rng_; uint32_t iterations_;
-    User users_[kMaxUsers]; size_t userCount_ = 0;
+    User users_[kAuthCapacity]; size_t userCount_ = 0;
+    static uint64_t monotonicMs();
+    uint64_t (*sessionClock_)() = monotonicMs;
+    std::mutex sessionMutex_;
     Session sessions_[kMaxSessions] = {};
     uint8_t fails_ = 0; uint32_t lockedAt_ = 0; bool locked_ = false;
 };

@@ -17,6 +17,7 @@ struct FakeHash : PasswordHasher { CryptoResult mode = CryptoResult::Ok; CryptoR
     uint32_t h = 2166136261u; for (int i = 0; i < 16; ++i) h = (h ^ salt[i]) * 16777619u; for (const char* p = pw; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
     for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } return CryptoResult::Ok; } };
 struct Rng : RandomSource { uint32_t x = 12345; bool ok = true; bool fill(uint8_t* o, size_t n) override { if (!ok) return false; for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
+static uint64_t sessionMs;
 struct Env {
     Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st};
     TaskManager q{m, e, 1800}; LStore ls; Stop stop; Wdt wdt; SafetySupervisor sup{e, q, ls, stop, wdt};
@@ -24,7 +25,8 @@ struct Env {
     ApiResponse r; uint32_t now = 1000;
     char adminTok[33], opTok[33];
     Env() {
-        m.addObserver(&q); q.setLog(&log); sup.setLog(&log); sup.begin(0); api.begin();
+        auth.setSessionClock([] { return sessionMs; });
+        m.addObserver(&q); q.setLog(&log); sup.setLog(&log); sup.begin(0); assert(sup.rearm(0) == Status::Ok); api.begin();
         assert(auth.addUser("admin", "correct-horse", Role::Admin) == Status::Ok);
         assert(auth.addUser("khach", "operator-pass", Role::Operator) == Status::Ok);
         login("admin", "correct-horse", adminTok); login("khach", "operator-pass", opTok);
@@ -51,7 +53,159 @@ struct Env {
 static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
+#ifdef REPLAY_TEST
+namespace garden {
+static bool full;
+bool noQueueSlots() { return full; }
+}
+
+static void replayWindow(bool automation, bool reboot) {
+    Env x;
+    struct Clock : WallClock {
+        bool valid() const override { return true; }
+        LocalTime now() const override { return {0, 300, 100}; }
+    } clock;
+    struct Ledger : BudgetStore {
+        bool fail = false;
+        int writes = 0;
+        LoadResult load(BudgetRecord&) override { return LoadResult::Empty; }
+        bool save(const BudgetRecord&) override { ++writes; return !fail; }
+    } ledger;
+    DailyBudget budget(ledger);
+    budget.begin();
+    x.q.setBudget(&budget, &clock);
+    struct Schedules : ScheduleStorage { bool save(const ScheduleState&) override { return true; } } store;
+    struct Port : SystemPort {
+        bool clockValid() override { return true; }
+        void localTime(char (&out)[20]) override { strcpy(out, "2026-12-04 05:00:00"); }
+        Status setLocalTime(const char*) override { return Status::Ok; }
+        uint32_t freeHeap() override { return 1234; }
+    } port;
+    Scheduler scheduler(x.m, x.q, clock);
+    scheduler.setStorage(&store);
+    x.m.addObserver(&scheduler);
+    x.api.attach(scheduler, port);
+    x.mkZone(x.mkDevice(0));
+    std::string route = "/api/v1/irrigation/start";
+    if (automation) {
+        assert(x.call("POST", "/api/v1/automations",
+            R"({"zone_id":"zone_001","enabled":true,"time":"06:05","days":"135","duration_sec":2})", x.adminTok) == 201);
+        route = "/api/v1/automations/" + x.idOf() + "/run";
+    }
+    auto request = [&](std::string key, int status, const char* result) {
+        std::string body = automation ? "{" : R"({"zone_id":"zone_001","duration_sec":2)";
+        if (!key.empty()) {
+            if (!automation) body += ",";
+            body += R"("request_id":")" + key + "\"";
+        }
+        body += "}";
+        assert(x.call("POST", route.c_str(), body.c_str(), x.opTok) == status && x.has(result));
+    };
+    auto stop = [&]() {
+        assert(x.call("POST", "/api/v1/irrigation/stop", R"({"zone_id":"zone_001"})", x.opTok) == 200);
+    };
+    auto unchanged = [&](std::string key, int status, const char* result) {
+        int edges = x.f.energize_, writes = ledger.writes;
+        auto total = budget.totalSec();
+        request(key, status, result);
+        assert(x.f.energize_ == edges && ledger.writes == writes && budget.totalSec() == total && !x.q.queuedCount());
+    };
+    assert(x.f.allInactive() && !x.q.queuedCount());
+    if (reboot) {
+        unchanged("original", 409, "LOCKED");
+        x.unlock();
+        request("original", 202, "task_001");
+        assert(x.f.energize_ == 1 && budget.totalSec() == 2);
+        return;
+    }
+    x.unlock();
+    full = true;
+    unchanged("failed", 409, "QUEUE_FULL");
+    full = false;
+    ledger.fail = true;
+    request("failed", 202, "failed");
+    ledger.fail = false;
+    unchanged("failed", 202, "task_001");
+    assert(x.has("failed") && !x.f.energize_ && !budget.totalSec());
+    request("original", 202, "task_002");
+    unchanged("original", 202, "running");
+    assert(x.has("task_002") && x.f.energize_ == 1 && budget.totalSec() == 2);
+    stop();
+    unchanged("original", 202, "cancelled");
+    for (int i = 0; i < 16; ++i) {
+        request("", 202, "running");
+        stop();
+        if (i == 14) unchanged("original", 202, "task_002");
+    }
+    assert(!x.q.find(2));
+    unchanged("failed", 409, "REQUEST_ALREADY_PROCESSED");
+    unchanged("original", 409, "REQUEST_ALREADY_PROCESSED");
+    assert(x.has("task_002"));
+    for (int i = 0; i < 8; ++i) {
+        if (i == 7) unchanged("original", 409, "REQUEST_ALREADY_PROCESSED");
+        request(std::to_string(i), 202, "running");
+        stop();
+    }
+    request("original", 202, "task_027");
+    assert(x.f.energize_ == 26 && !x.q.queuedCount());
+}
+#endif
+
 int main() {
+    { Env x; const std::string z = x.mkZone(x.mkDevice(0));
+      x.sup.begin(1);
+      assert(x.call("POST", "/api/v1/system/unlock", nullptr, x.adminTok) == 409 && x.has("STOP_ACTIVE"));
+      assert(x.sup.rearm(2) == Status::Ok);
+      x.stop.down = true; x.sup.enforceStop(3); x.stop.down = false;
+      assert(x.sup.clearFault(4) == Status::Ok);
+      assert(x.call("POST", "/api/v1/system/unlock", nullptr, x.adminTok) == 409 && x.has("STOP_ACTIVE"));
+      const std::string body = "{\"zone_id\":\"" + z + "\",\"duration_sec\":5}";
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 409 && !x.f.energize_);
+      assert(x.sup.rearm(5) == Status::Ok); x.unlock();
+      assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.f.energize_ == 1);
+      PASS("admin unlock cannot bypass USB rearm after boot or physical STOP"); }
+
+    { Env x;
+      const char* path = "/api/v1/system/config";
+      const char* edit = R"({"device_name":"Vườn nhà","config_revision":1})";
+      assert(x.call("GET", path, nullptr, x.opTok) == 200 && x.has("Garden OS") && x.has("\"config_revision\":1"));
+      assert(x.call("PUT", path, edit) == 401);
+      assert(x.call("PUT", path, edit, x.opTok) == 403);
+      assert(x.call("PUT", path, R"({"device_name":"A","device_name":"B","config_revision":1})", x.adminTok) == 400);
+      for (const char* bad : {R"({"device_name":"A"})", R"({"device_name":true,"config_revision":1})",
+          R"({"device_name":"   ","config_revision":1})", R"({"device_name":"a\nb","config_revision":1})",
+          R"({"device_name":"A","config_revision":1,"gpio":25})", R"({"device_name":"A","config_revision":1,"max_session_sec":61})",
+          R"({"device_name":"A","config_revision":1,"paused":false})", R"({"device_name":"12345678901234567890123456789012","config_revision":1})",
+          "{\"device_name\":\"\xe0\x80\x80\",\"config_revision\":1}"})
+          assert(x.call("PUT", path, bad, x.adminTok) == 422);
+      x.st.fail = true;
+      assert(x.call("PUT", path, edit, x.adminTok) == 500 && x.has("STORAGE_ERROR"));
+      assert(x.m.revision() == 1 && !strcmp(x.m.deviceName(), "Garden OS"));
+      x.st.fail = false;
+      assert(x.call("PUT", path, edit, x.adminTok) == 200 && x.has("Vườn nhà") && x.has("\"config_revision\":2"));
+      assert(x.call("PUT", path, edit, x.adminTok) == 409 && x.has("REVISION_CONFLICT") && x.has("\"config_revision\":2"));
+      x.mkDevice(0);
+      assert(x.call("PUT", path, R"({"device_name":"A","config_revision":2})", x.adminTok) == 409 && x.has("\"config_revision\":3"));
+      const std::string maxName = std::string(62, '\\');
+      const std::string body = "{\"device_name\":\"" + maxName + "\",\"config_revision\":3}";
+      assert(x.call("PUT", path, body.c_str(), x.adminTok) == 200 && x.has(maxName.c_str()) && x.has("\"error\":null}"));
+      assert(strlen(x.r.body) < 512 && x.has("\"max_session_sec\":60") && x.m.revision() == 4);
+      x.st.fail = true;
+      assert(x.call("PUT", path, R"({"device_name":"A","config_revision":3})", x.adminTok) == 409);
+      x.unlock();
+      assert(x.call("PUT", path, edit, x.adminTok) == 409 && x.has("NOT_LOCKED"));
+      x.sup.raiseFault(FaultReason::BootCheck, x.now);
+      assert(x.call("PUT", path, edit, x.adminTok) == 409 && x.has("SAFETY_FAULT"));
+      assert(x.f.energize_ == 0);
+      PASS("controller rename requires locked admin, strict schema, current shared revision and durable save"); }
+#ifdef REPLAY_TEST
+    for (bool automation : {false, true}) {
+        replayWindow(automation, false);
+        replayWindow(automation, true); // fresh services, same request and configuration
+        PASS(automation ? "automation replay boundaries" : "manual replay boundaries");
+    }
+#endif
+
     { JsonObject j;
       assert(j.parse("{}", 2) && j.size() == 0);
       assert(j.parse(" {\"a\" : \"x\\u1ea7\" , \"n\":42,\"b\":true} ", 31) || true);
@@ -98,7 +252,7 @@ int main() {
       for (int i = 0; i < 2; ++i) assert(x.auth.login("admin", "correct-horse", x.now, t[i], r) == Status::Ok); // 2 + 2 existing = 4
       assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\",\"password\":\"correct-horse\"}") == 503); // full: nobody is evicted
       assert(x.call("GET", "/api/v1/auth/session", nullptr, x.adminTok) == 200);
-      x.now += kSessionIdleMs + 1; assert(x.call("GET", "/api/v1/auth/session", nullptr, x.adminTok) == 401); // idle expiry
+      sessionMs += kSessionIdleMs + 1; assert(x.call("GET", "/api/v1/auth/session", nullptr, x.adminTok) == 401); // idle expiry
       PASS("session cap without eviction; idle timeout"); }
     { Env x;
       assert(x.call("POST", "/api/v1/devices", "{\"name\":\"V\",\"channel\":0,\"enabled\":true}", x.opTok) == 403 && x.has("FORBIDDEN"));
@@ -158,7 +312,7 @@ int main() {
       assert(x.call("POST", "/api/v1/tasks/task_002/cancel", nullptr, x.opTok) == 200); // idempotent
       assert(x.call("POST", "/api/v1/tasks/task_001/cancel", nullptr, x.opTok) == 200 && !x.f.on[0]);
       assert(x.call("GET", "/api/v1/tasks/task_099", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/tasks/bogus", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/tasks/task_", nullptr, x.opTok) == 404);
-      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "limit=1") == 200 && x.has("\"total\":3") && !x.has("task_00")); // first event is the unlock
+      assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "limit=1") == 200 && x.has("\"total\":4") && x.has("rearmed") && !x.has("task_00"));
       assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "offset=1&limit=500") == 200 && x.has("task_002") && x.has("task_001"));
       assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok, "limit=0") == 422 && x.call("GET", "/api/v1/logs", nullptr, x.opTok, "offset=x") == 422);
       PASS("tasks list/get/cancel and paginated logs"); }
@@ -230,6 +384,32 @@ int main() {
       assert(!x.f.on[0] && x.q.queuedCount() == 0 && !x.q.running() && x.sup.stopLatched() && x.e.state() == State::Locked);
       x.q.tick(x.now + 20000); assert(!x.f.on[1] && x.f.energize_ == e0);
       PASS("system_pause_while_stop_asserted_never_starts_queued_zone"); }
+    { Env x; const std::string z = x.mkZone(x.mkDevice(0)); x.unlock();
+      struct Clock : WallClock {
+          bool valid() const override { return true; }
+          LocalTime now() const override { return LocalTime{0, 600, 100}; }
+      } clock;
+      struct RejectWrite : BudgetStore {
+          int writes = 0;
+          LoadResult load(BudgetRecord&) override { return LoadResult::Empty; }
+          bool save(const BudgetRecord&) override { ++writes; return false; }
+      } store;
+      DailyBudget budget(store, 0); budget.begin(); x.q.setBudget(&budget, &clock);
+      const std::string body = "{\"zone_id\":\"" + z + "\",\"duration_sec\":1,\"request_id\":\"failed-1\"}";
+      const auto replay = [&]() { return x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok); };
+      assert(replay() == 202 && x.has("task_001") && x.has("failed"));
+      assert(x.q.find(1)->status == TaskStatus::Failed && store.writes == 1 && !x.f.energize_);
+      x.q.setBudget(nullptr, nullptr); // dispatch could now succeed if replay accidentally queued work
+      assert(replay() == 202 && x.has("task_001") && x.has("failed") && !x.f.energize_);
+      for (size_t i = 0; i < kHistoryCap; ++i) {
+          uint32_t id;
+          assert(x.q.enqueue(z.c_str(), 1, TaskSource::Manual, x.now, id) == Status::Ok && id == i + 2);
+          x.now += 1000; x.q.tick(x.now);
+      }
+      assert(!x.q.find(1));
+      assert(replay() == 409 && x.has("REQUEST_ALREADY_PROCESSED") && x.has("task_001"));
+      assert(x.f.energize_ == int(kHistoryCap) && !x.q.running() && !x.q.queuedCount());
+      PASS("failed reservation replay stays terminal before and after task history eviction"); }
     { Env x; const std::string d = x.mkDevice(0), z = x.mkZone(d); x.unlock(); // issue #19: dedupe must outlive the bounded task history
       const std::string body = "{\"zone_id\":\"" + z + "\",\"duration_sec\":10,\"request_id\":\"original-1\"}", other = "{\"zone_id\":\"" + z + "\",\"duration_sec\":9,\"request_id\":\"original-1\"}";
       assert(x.call("POST", "/api/v1/irrigation/start", body.c_str(), x.opTok) == 202 && x.has("task_001"));
@@ -290,7 +470,7 @@ int main() {
       assert(x.call("DELETE", one.c_str(), nullptr, x.adminTok, ("schedule_revision=" + std::to_string(sc.revision())).c_str()) == 200 && sc.count() == 0);
       assert(x.call("GET", one.c_str(), nullptr, x.adminTok) == 404 && x.has("AUTOMATION_NOT_FOUND"));
       PASS("automations: edit, stale revision, failed save, run now, disable, delete");
-      assert(x.call("GET", "/api/v1/system/config", nullptr, x.opTok) == 200 && x.has("\"max_session_sec\":60") && x.has("\"channels\":[0,1]") && x.call("PUT", "/api/v1/system/config", "{}", x.adminTok) == 405);
+      assert(x.call("GET", "/api/v1/system/config", nullptr, x.opTok) == 200 && x.has("\"max_session_sec\":60") && x.has("\"channels\":[0,1]") && x.call("PUT", "/api/v1/system/config", "{}", x.adminTok) == 422);
       assert(x.call("GET", "/api/v1/system/info", nullptr, x.opTok) == 403 && x.call("GET", "/api/v1/system/info", nullptr, x.adminTok) == 200 && x.has("1234"));
       const char* t = "{\"time\":\"2026-12-04 07:00:00\"}";
       assert(x.call("POST", "/api/v1/system/time", t, x.opTok) == 403 && x.call("POST", "/api/v1/system/time", t, x.adminTok) == 409 && x.has("NOT_LOCKED") && port.got.empty());
@@ -299,7 +479,7 @@ int main() {
       assert(x.call("POST", "/api/v1/system/time", t, x.adminTok) == 503 && x.has("RTC_ERROR"));
       port.ok = false; assert(x.call("GET", "/api/v1/system/status", nullptr, x.opTok) == 200 && x.has("\"active_task\":null,\"schedule_revision\"") && x.has("\"time\":null"));
       PASS("system config, info and clock: roles, read-only limits, time only while locked");
-      assert(x.call("GET", "/api/v1/logs/1", nullptr, x.opTok) == 200 && x.has("\"type\":\"unlocked\"") && x.call("GET", "/api/v1/logs/99999", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/logs/01", nullptr, x.opTok) == 404);
+      assert(x.call("GET", "/api/v1/logs/1", nullptr, x.opTok) == 200 && x.has("\"type\":\"rearmed\"") && x.call("GET", "/api/v1/logs/99999", nullptr, x.opTok) == 404 && x.call("GET", "/api/v1/logs/01", nullptr, x.opTok) == 404);
       assert(x.call("GET", "/api/v1/logs", nullptr, x.opTok) == 200 && x.has("\"status\":\"cancelled\",\"reason\":\"config_changed\",\"zone_id\":\"" ));
       for (size_t i = 0; i < kMaxSchedules; ++i) assert(x.call("POST", P.c_str(), body("06:05", "1234567", 10, z).c_str(), x.adminTok) == 201);
       assert(x.call("POST", P.c_str(), body("06:05", "1", 10, z).c_str(), x.adminTok) == 409 && x.has("LIMIT_REACHED") && x.call("GET", P.c_str(), nullptr, x.opTok) == 200);

@@ -45,7 +45,7 @@ public:
         : engine_(engine), tasks_(tasks), lock_(lock), stop_(stop), wdt_(wdt), budget_(budget) {}
 
     void setLog(EventLog* log) { log_ = log; }
-    // Outputs OFF + locked first, then checks. Any failed check => Fault (stays locked). Never auto-unlocks.
+    // Outputs OFF + locked first, then checks. Any failed check => Fault (stays locked). Every boot requires rearm, then unlock.
     void begin(uint32_t now);
     // Call every loop pass, before TaskManager::tick. Detects stalls, latches STOP, feeds the watchdog when healthy.
     void poll(uint32_t now);
@@ -71,12 +71,14 @@ public:
     bool stopLatched() const { return stopLatched_; }
     uint32_t stalls() const { return stalls_; }
 private:
+    bool releaseReady(uint32_t now);
     IrrigationEngine& engine_; TaskManager& tasks_; LockStore& lock_; StopInput& stop_; HardwareWatchdog& wdt_;
     const DailyBudget* budget_;
+    bool bootFailed_ = true; // explicit boot failure cannot be cleared in this boot
     bool fault_ = true;           // until begin() proves otherwise
     FaultReason reason_ = FaultReason::BootCheck;
     EventLog* log_ = nullptr;
-    bool stopLatched_ = false, haveLast_ = false, wasRunning_ = false;
+    bool stopLatched_ = true, haveLast_ = false, wasRunning_ = false;
     uint32_t last_ = 0, stalls_ = 0;
 };
 }

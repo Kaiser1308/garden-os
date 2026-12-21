@@ -20,12 +20,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ libssl-dev
+      - name: Native STOP transition trace
+        run: sh simulation/web/run.sh --stop-trace
       - name: Host unit tests (ASan+UBSan)
         run: sh tests/run.sh
+      - name: Loopback HTTP integration
+        run: sh tests/socket.sh
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
+      - name: Loopback STOP and authorization
+        run: sh simulation/web/run.sh --test-stop
       - name: Simulation runner self-test (fake emulator, negative tests)
         run: node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs
+      - name: Controller config over loopback HTTP
+        run: python3 tests/config_socket.py
   firmware-build:
     runs-on: ubuntu-latest
     steps:

@@ -163,6 +163,7 @@ size_t httpFormatError(int status, char* out, size_t cap) {
         case 417: code = "EXPECTATION_FAILED"; msg = "Không hỗ trợ Expect"; break;
         case 431: code = "HEADERS_TOO_LARGE"; msg = "Tiêu đề quá lớn"; break;
         case 501: code = "NOT_IMPLEMENTED"; msg = "Không hỗ trợ Transfer-Encoding"; break;
+        case 503: code = "BUSY"; msg = "Đang đăng nhập, vui lòng thử lại"; break;
         case 505: code = "HTTP_VERSION"; msg = "Phiên bản HTTP không được hỗ trợ"; break;
         default: break;
     }
@@ -171,7 +172,7 @@ size_t httpFormatError(int status, char* out, size_t cap) {
     return httpFormat(status, body, n > 0 ? static_cast<size_t>(n) : 0, out, cap);
 }
 
-void HttpExchange::begin(uint32_t now) { parser_.reset(now); ready_ = false; outLen_ = 0; tailLen_ = 0; }
+void HttpExchange::begin(uint32_t now) { parser_.reset(now); pendingLogin_ = false; ready_ = false; outLen_ = 0; tailLen_ = 0; }
 
 void HttpExchange::finish(uint32_t now) {
     if (parser_.state() == HttpState::Error) outLen_ = httpFormatError(parser_.errorStatus(), parser_.buffer_, sizeof parser_.buffer_);
@@ -184,15 +185,37 @@ void HttpExchange::finish(uint32_t now) {
     } else {
         ApiRequest req{parser_.method(), parser_.path(), parser_.query(), parser_.bodyLen() ? parser_.body() : nullptr, parser_.bodyLen(), parser_.token()};
         api_.handle(req, now, apiResp_);
+        // Formatting a short response need not overwrite a long login body.
+        if (!strcmp(req.path, "/api/v1/auth/login")) memset(parser_.buffer_, 0, sizeof parser_.buffer_);
         outLen_ = httpFormat(apiResp_.status, apiResp_.body, strlen(apiResp_.body), parser_.buffer_, sizeof parser_.buffer_);
         if (outLen_ == 0) outLen_ = httpFormatError(500, parser_.buffer_, sizeof parser_.buffer_);
     }
     ready_ = true;
 }
 
-bool HttpExchange::feed(const uint8_t* d, size_t n, uint32_t now) {
+void HttpExchange::dispatchLogin(uint32_t now) {
+    if (!pendingLogin_) return;
+    pendingLogin_ = false;
+    finish(now);
+}
+
+bool HttpExchange::feed(const uint8_t* d, size_t n, uint32_t now, HttpDispatch mode) {
+    if (pendingLogin_) return false;
     if (ready_) return true;
     const HttpState s = parser_.feed(d, n, now);
+    if (s == HttpState::Done && mode != HttpDispatch::Inline) {
+        const bool post = !strcmp(parser_.method(), "POST");
+        if (mode == HttpDispatch::DeferLogin && post && !strcmp(parser_.path(), "/api/v1/auth/login")) {
+            pendingLogin_ = true;
+            return false;
+        }
+        if (mode == HttpDispatch::StopOnly && !(post && !strcmp(parser_.path(), "/api/v1/system/stop"))) {
+            memset(parser_.buffer_, 0, sizeof parser_.buffer_);
+            outLen_ = httpFormatError(503, parser_.buffer_, sizeof parser_.buffer_);
+            ready_ = true;
+            return true;
+        }
+    }
     if (s == HttpState::Done || s == HttpState::Error) finish(now);
     return ready_;
 }

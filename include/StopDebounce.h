@@ -12,6 +12,7 @@ constexpr uint32_t kStopReleaseMs = 50;
 class StopSampler {
 public:
     virtual ~StopSampler() = default;
+    virtual void released() {} // only after stable HIGH
     virtual bool healthy() = 0; // true = STOP circuit healthy (pin HIGH)
 };
 
@@ -28,7 +29,7 @@ public:
             asserted_ = true; counting_ = false;
         } else if (asserted_) {
             if (!counting_) { counting_ = true; highSince_ = t; }
-            else if (static_cast<uint32_t>(t - highSince_) >= kStopReleaseMs) { asserted_ = false; counting_ = false; }
+            else if (static_cast<uint32_t>(t - highSince_) >= kStopReleaseMs) { asserted_ = false; counting_ = false; s_.released(); }
         }
         return asserted_;
     }
