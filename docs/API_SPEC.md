@@ -2,6 +2,8 @@
 
 ### Đăng nhập đồng thời với STOP trên ESP32 (#5, #6)
 
+Phiên hết hạn khi đủ 30 phút kể từ lần đăng nhập hoặc kiểm tra token thành công gần nhất. Đồng hồ đơn điệu 64 bit độc lập với RTC và tick 32 bit của yêu cầu. Phiên chỉ lưu trong RAM và mất sau khởi động lại.
+
 Trong khi xử lý hoặc gửi phản hồi của một lần đăng nhập, ESP32 dành kết nối tiếp theo cho `POST /api/v1/system/stop`. Giữ nguyên kiểm tra Bearer, vai trò và JSON. Yêu cầu hợp lệ khác đến trong lúc bận nhận HTTP 503 với mã `BUSY`. Lỗi cú pháp vẫn do bộ phân tích HTTP xử lý. Không tự phát lại thao tác điều khiển.
 
 Worker chờ băm tối đa theo ngưỡng 3.000 ms. Nếu hết hạn, đăng nhập thất bại với 503, không sinh phiên muộn. Thời gian thực tế còn phụ thuộc lịch chạy, khóa và I/O. Một client chậm vẫn có thể chiếm kết nối nhận STOP. Nút STOP vật lý độc lập và mạng LAN tin cậy vẫn cần thiết.

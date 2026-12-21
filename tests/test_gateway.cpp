@@ -21,6 +21,7 @@ struct Store : ConfigStorage { bool save(const ConfigState&) override { return t
 struct LStore : LockStore { bool locked = false, has = false; LoadResult load(bool& l) override { if (!has) return LoadResult::Empty; l = locked; return LoadResult::Ok; } bool save(bool l) override { locked = l; has = true; return true; } };
 struct Pin : StopSampler { bool high = true; bool healthy() override { return high; } };
 static uint32_t clockMs;
+static uint64_t sessionMs;
 struct Wdt : HardwareWatchdog { bool armed() override { return true; } bool feed() override { return true; } };
 struct MemBlob : BlobStore { std::function<void()> onWrite; std::map<std::string, std::vector<uint8_t>> m; bool failWrite = false; bool failRead = false;
     ReadResult read(const char* k, uint8_t* b, size_t cap, size_t& len) override { auto it = m.find(k); if (it == m.end()) return ReadResult::NotFound; if (failRead || it->second.size() > cap) return ReadResult::Error; memcpy(b, it->second.data(), it->second.size()); len = it->second.size(); return ReadResult::Ok; }
@@ -159,7 +160,9 @@ static void stalledWrite(bool usb) {
 
 static void stopDuringLogin(uint32_t sampled) {
     clockMs = sampled;
+    sessionMs = sampled;
     Env x([] { return clockMs; });
+    x.auth.setSessionClock([] { return sessionMs; });
     assert(provisionUser(x.auth, x.hh, x.lk, "user", "correct-horse", Role::Operator) == Status::Ok);
     char token[33], second[33]; Role role;
     assert(x.auth.login("user", "correct-horse", sampled, token, role) == Status::Ok);
@@ -169,6 +172,7 @@ static void stopDuringLogin(uint32_t sampled) {
     assert(x.hh.hash(salt, iterations, "correct-horse", hash) == CryptoResult::Ok);
     // Login owns the firmware lock and sampled time before STOP touched the session.
     ++clockMs;
+    ++sessionMs;
     bool completed = false;
     x.lk.beforeLock = [&] {
         assert(x.f.allInactive() && x.q.running() && x.q.queuedCount() == 1);
@@ -197,14 +201,100 @@ static void stopDuringLogin(uint32_t sampled) {
     clockMs += 1100;
     x.q.tick(clockMs);
     assert(x.f.allInactive() && x.f.edges == 1);
-    assert(x.auth.check(second, sampled) == Role::Operator);
-    clockMs += kSessionIdleMs;
-    assert(x.auth.check(second, sampled) == Role::None);
+    assert(x.auth.check(second) == Role::Operator);
+    sessionMs += kSessionIdleMs;
+    assert(x.auth.check(second) == Role::None);
     PASS(sampled == UINT32_MAX ? "STOP during login across rollover" : "STOP during login with stale sample");
+}
+
+// Pause login after sampling the firmware tick, until STOP has checked its token.
+static void concurrentStop(uint64_t idle) {
+    struct Gate : Lockable {
+        std::mutex mutex;
+        std::promise<void> sampled, waiting;
+        int locks = 0;
+        void lock() override {
+            if (++locks == 3) waiting.set_value();
+            mutex.lock();
+        }
+        void unlock() override { mutex.unlock(); }
+    } gate;
+    static Gate* current;
+    current = &gate;
+    Env x;
+    x.auth.setSessionClock([] { return sessionMs; });
+    ApiGateway gateway(x.api, x.auth, x.hh, gate, &x.cutoff, [] { return clockMs; });
+    gateway.setLoginClock([] {
+        const auto tick = clockMs;
+        if (current->locks == 2) {
+            current->sampled.set_value();
+            current->waiting.get_future().wait();
+        }
+        return tick;
+    });
+    assert(x.auth.addUser("user", "correct-horse", Role::Operator) == Status::Ok);
+    char token[33]; Role role;
+    sessionMs = (uint64_t{5} << 32) - idle;
+    assert(x.auth.login("user", "correct-horse", uint32_t(sessionMs), token, role) == Status::Ok);
+    sessionMs += idle - 1;
+    clockMs = UINT32_MAX;
+    queuePair(x);
+    auto login = std::async(std::launch::async, [&] {
+        const auto body = loginBody("user", "correct-horse");
+        ApiRequest req{"POST", "/api/v1/auth/login", nullptr, body.c_str(), body.size(), nullptr};
+        ApiResponse r;
+        gateway.handle(req, clockMs, r);
+        assert(r.status == 200);
+    });
+    gate.sampled.get_future().wait();
+    ++clockMs;
+    ++sessionMs;
+    ApiRequest stop{"POST", "/api/v1/system/stop", nullptr, "{}", 2, token};
+    ApiResponse r;
+    gateway.handle(stop, clockMs, r);
+    login.get();
+    current = nullptr;
+    const bool valid = idle < kSessionIdleMs;
+    if (valid) {
+        assert(r.status == 200 && x.e.state() == State::Locked && x.f.allInactive());
+        assert(!x.q.running() && !x.q.queuedCount());
+    } else {
+        assert(r.status == 401 && x.f.on[0] && x.q.running() && x.q.queuedCount() == 1);
+    }
+    clockMs += 1100;
+    x.q.tick(clockMs);
+    assert(valid ? x.f.allInactive() && x.f.edges == 1 : x.f.on[1] && x.f.edges == 2);
+}
+
+static void sessionExpiry() {
+    const uint64_t cycle = uint64_t{1} << 32;
+    concurrentStop(kSessionIdleMs - 1);
+    concurrentStop(kSessionIdleMs);
+    concurrentStop(cycle);
+    concurrentStop(3 * cycle + 17);
+    PASS("concurrent login and STOP at idle boundary and after untouched 32-bit cycles");
+
+    Env x;
+    x.auth.setSessionClock([] { return sessionMs; });
+    assert(x.auth.addUser("user", "correct-horse", Role::Operator) == Status::Ok);
+    sessionMs = cycle - 1;
+    char token[33]; Role role;
+    for (size_t i = 0; i < kMaxSessions; ++i)
+        assert(x.auth.login("user", "correct-horse", 0, token, role) == Status::Ok);
+    sessionMs += 2 * cycle;
+    assert(x.auth.login("user", "correct-horse", 0, token, role) == Status::Ok);
+    sessionMs += kSessionIdleMs - 1;
+    assert(x.auth.check(token) == Role::Operator);
+    sessionMs += kSessionIdleMs - 1;
+    assert(x.auth.check(token) == Role::Operator);
+    sessionMs += kSessionIdleMs;
+    assert(x.auth.check(token) == Role::None);
+    PASS("login reclaims dormant slots and refresh extends idle until exactly 30 minutes");
 }
 
 static void httpStop() {
     Env x([] { return clockMs; });
+    x.auth.setSessionClock([] { return uint64_t(clockMs); });
     clockMs = 1000;
     assert(provisionUser(x.auth, x.hh, x.lk, "user", "correct-horse", Role::Operator) == Status::Ok);
     char token[33]; Role role;
@@ -422,6 +512,7 @@ static void usbBoundaries() {
 
 #include "provision_cases.h"
 int main() {
+    sessionExpiry();
     stopDuringLogin(1000);
     stopDuringLogin(UINT32_MAX);
     { // A second HTTP exchange reaches the gateway while login is waiting on crypto.

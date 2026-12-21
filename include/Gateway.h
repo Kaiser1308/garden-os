@@ -9,7 +9,7 @@ class Lockable { public: virtual ~Lockable() = default; virtual void lock() = 0;
 
 class ApiGateway : public ApiHandler {
 public:
-    ApiGateway(ApiService& api, AuthService& auth, PasswordHasher& hasher, Lockable& lock, SoftwareCutoff* cutoff = nullptr, uint32_t (*clock)() = nullptr) : cutoff_(cutoff), clock_(clock),  api_(api), auth_(auth), hasher_(hasher), lock_(lock) { if (clock) auth_.setSessionClock(clock); }
+    ApiGateway(ApiService& api, AuthService& auth, PasswordHasher& hasher, Lockable& lock, SoftwareCutoff* cutoff = nullptr, uint32_t (*clock)() = nullptr) : cutoff_(cutoff), clock_(clock),  api_(api), auth_(auth), hasher_(hasher), lock_(lock) {}
     void setLoginClock(uint32_t (*clock)()) { loginClock_ = clock; }
     void handle(const ApiRequest& req, uint32_t now, ApiResponse& out) override;
 private:

@@ -1,3 +1,7 @@
+2026-12-21 · Draft #43 · Session expiry on top of 1558024
+Host PASS (sh tests/run.sh, 271 PASS lines). Concurrent STOP at idle limit -1 ms and at limit, untouched sessions across one and multiple 32-bit cycles, slot reuse and refresh.
+ESP32 builds PASS (pio run, 160/240 MHz). Long idle simulated on host only. LED bench BLOCKED. Hydraulics BLOCKED.
+
 2026-12-21 · Draft #43 · STOP during login, based on 74513134
 Host PASS (sh tests/run.sh, 269 PASS lines, 27 gateway cases including rollover).
 Reproducer before: HTTP 401, running=1 queued=1 locked=0 B=1 edges=2

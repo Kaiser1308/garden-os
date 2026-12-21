@@ -38,7 +38,7 @@ void ApiGateway::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
     const bool stop = cutoff_ && req.method && !strcmp(req.method, "POST") &&
         req.path && !strcmp(req.path, "/api/v1/system/stop") &&
         (!req.bodyLen || (req.body && req.bodyLen <= kApiBodyMax && body.parse(req.body, req.bodyLen))) &&
-        auth_.check(req.token, now) != Role::None;
+        auth_.check(req.token) != Role::None;
     if (stop) cutoff_->hold();
     Guard g(lock_);
     api_.handle(req, clock_ ? clock_() : now, out);

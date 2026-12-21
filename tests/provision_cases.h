@@ -110,6 +110,6 @@ static void provisioningCases() {
     ++now;
     slow.resume.set_value();
     const auto owner = admin.get();
-    assert(z.auth.check(op.c_str(),now)==Role::Operator && z.auth.check(owner.c_str(),now)==Role::Admin);
+    assert(z.auth.check(op.c_str())==Role::Operator && z.auth.check(owner.c_str())==Role::Admin);
     PASS("STOP completes during paused login and reverse completion preserves both sessions");
 }

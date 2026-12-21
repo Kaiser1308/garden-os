@@ -35,3 +35,8 @@ steps:
       part-id: esp
       name: '26'
       value: 0
+  # Check A again after the worker completes. HTTP session ages use the host fake clock.
+  - expect-pin:
+      part-id: esp
+      name: '25'
+      value: 0

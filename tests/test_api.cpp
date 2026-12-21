@@ -17,6 +17,7 @@ struct FakeHash : PasswordHasher { CryptoResult mode = CryptoResult::Ok; CryptoR
     uint32_t h = 2166136261u; for (int i = 0; i < 16; ++i) h = (h ^ salt[i]) * 16777619u; for (const char* p = pw; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
     for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } return CryptoResult::Ok; } };
 struct Rng : RandomSource { uint32_t x = 12345; bool ok = true; bool fill(uint8_t* o, size_t n) override { if (!ok) return false; for (size_t i = 0; i < n; ++i) { x = x * 1103515245u + 12345u; o[i] = (uint8_t)(x >> 16); } return true; } };
+static uint64_t sessionMs;
 struct Env {
     Fake f; IrrigationEngine e{f}; MemoryIdAllocator ids; Store st; ConfigManager m{e, ids, st};
     TaskManager q{m, e, 1800}; LStore ls; Stop stop; Wdt wdt; SafetySupervisor sup{e, q, ls, stop, wdt};
@@ -24,6 +25,7 @@ struct Env {
     ApiResponse r; uint32_t now = 1000;
     char adminTok[33], opTok[33];
     Env() {
+        auth.setSessionClock([] { return sessionMs; });
         m.addObserver(&q); q.setLog(&log); sup.setLog(&log); sup.begin(0); assert(sup.rearm(0) == Status::Ok); api.begin();
         assert(auth.addUser("admin", "correct-horse", Role::Admin) == Status::Ok);
         assert(auth.addUser("khach", "operator-pass", Role::Operator) == Status::Ok);
@@ -250,7 +252,7 @@ int main() {
       for (int i = 0; i < 2; ++i) assert(x.auth.login("admin", "correct-horse", x.now, t[i], r) == Status::Ok); // 2 + 2 existing = 4
       assert(x.call("POST", "/api/v1/auth/login", "{\"username\":\"admin\",\"password\":\"correct-horse\"}") == 503); // full: nobody is evicted
       assert(x.call("GET", "/api/v1/auth/session", nullptr, x.adminTok) == 200);
-      x.now += kSessionIdleMs + 1; assert(x.call("GET", "/api/v1/auth/session", nullptr, x.adminTok) == 401); // idle expiry
+      sessionMs += kSessionIdleMs + 1; assert(x.call("GET", "/api/v1/auth/session", nullptr, x.adminTok) == 401); // idle expiry
       PASS("session cap without eviction; idle timeout"); }
     { Env x;
       assert(x.call("POST", "/api/v1/devices", "{\"name\":\"V\",\"channel\":0,\"enabled\":true}", x.opTok) == 403 && x.has("FORBIDDEN"));

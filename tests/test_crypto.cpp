@@ -95,7 +95,7 @@ int main() {
       h.mode = CryptoResult::Ok; assert(a.addUser("alice", "passw0rd-one", Role::Admin) == Status::Ok);
       char tok[33]; Role role;
       for (int i = 0; i < 12; ++i) { h.mode = i % 2 ? CryptoResult::Busy : CryptoResult::Failed;
-          const Status s = a.login("alice", "passw0rd-one", 1000 + i, tok, role); assert(s == (i % 2 ? Status::Busy : Status::StorageError)); assert(a.check(tok, 1000) == Role::None); }
+          const Status s = a.login("alice", "passw0rd-one", 1000 + i, tok, role); assert(s == (i % 2 ? Status::Busy : Status::StorageError)); assert(a.check(tok) == Role::None); }
       h.mode = CryptoResult::Ok; assert(a.login("alice", "passw0rd-one", 2000, tok, role) == Status::Ok);   // crypto failures never counted as bad passwords: no lockout
       h.mode = CryptoResult::Failed; assert(a.login("nobody", "whatever-pw", 2001, tok, role) == Status::StorageError);   // unknown user: same failure path
       r.ok = false; h.mode = CryptoResult::Ok; assert(a.login("alice", "passw0rd-one", 2002, tok, role) == Status::StorageError);   // no entropy: no session

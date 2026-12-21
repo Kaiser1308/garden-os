@@ -1,5 +1,7 @@
 # Garden OS — Agent Handoff
 
+**Draft #43 · Hết hạn phiên sau 30 phút** · Host PASS (271 dòng PASS), ESP32 PASS 160/240 MHz. Kiểm thử nhiều vòng đếm dùng đồng hồ giả trên host. LED-bench BLOCKED, thủy lực BLOCKED. [Phạm vi kiểm thử](docs/ROADMAP.md).
+
 **Bản tích hợp LED #24–42** · [Trạng thái 18 issue, giới hạn và cách kiểm tra](docs/ROADMAP.md). Các số liệu bên dưới thuộc phiên bản trước. Chưa duyệt phần cứng.
 
 Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2026-12-02. Source hiện tại: v0.1.0-alpha, đã có engine, config, queue/scheduler, budget, safety, storage, API service, HTTP parser, crypto, gateway và mô phỏng Velxio (M0–M6c, xem trạng thái bên dưới); chỉ thử LED trên ESP32-WROOM (chưa thử board thật). Tài liệu V1 là thiết kế mục tiêu, không phải các chức năng đã code xong.

@@ -55,7 +55,7 @@ class AuthService {
 public:
     AuthService(PasswordHasher& h, RandomSource& r, uint32_t iterations = 10000) : hasher_(h), rng_(r), iterations_(iterations) {}
     // Configure once before serving requests. Clock must never acquire the firmware lock.
-    void setSessionClock(uint32_t (*clock)()) { sessionClock_ = clock; }
+    void setSessionClock(uint64_t (*clock)()) { if (clock) sessionClock_ = clock; }
     // Provisioning (not exposed through the API in M6a). Name 1..15 of [A-Za-z0-9_.-], password 8..64 printable.
     Status addUser(const char* name, const char* password, Role role);
     // Two-phase variants: the expensive hash happens between the phases, outside any lock / off the loop task.
@@ -71,7 +71,7 @@ public:
     Status login(const char* name, const char* password, uint32_t now, char (&token)[33], Role& role);
     void logout(const char* token);
     // Role::None when unknown/expired. Refreshes the idle timer.
-    Role check(const char* token, uint32_t now);
+    Role check(const char* token);
     bool hasAdmin() const;
     size_t userCount() const { return userCount_; }
 private:
@@ -79,10 +79,11 @@ private:
     AuthStore* store_ = nullptr;
     bool persist();
     bool canAppend(Role role) const;
-    struct Session { bool used; char token[33]; Role role; uint32_t lastMs; };
+    struct Session { bool used; char token[33]; Role role; uint64_t lastMs; };
     PasswordHasher& hasher_; RandomSource& rng_; uint32_t iterations_;
     User users_[kAuthCapacity]; size_t userCount_ = 0;
-    uint32_t (*sessionClock_)() = nullptr;
+    static uint64_t monotonicMs();
+    uint64_t (*sessionClock_)() = monotonicMs;
     std::mutex sessionMutex_;
     Session sessions_[kMaxSessions] = {};
     uint8_t fails_ = 0; uint32_t lockedAt_ = 0; bool locked_ = false;

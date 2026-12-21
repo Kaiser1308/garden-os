@@ -1,9 +1,22 @@
 #include "Api.h"
 #include "Crypto.h"
 #include <stdio.h>
+#ifdef ARDUINO_ARCH_ESP32
+#include <esp_timer.h>
+#else
+#include <chrono>
+#endif
 namespace garden {
 
-// ---------------------------------------------------------------- Auth
+// Sessions may go untouched for multiple millis() wraps. Never derive age from request ticks.
+uint64_t AuthService::monotonicMs() {
+#ifdef ARDUINO_ARCH_ESP32
+    return static_cast<uint64_t>(esp_timer_get_time()) / 1000;
+#else
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+#endif
+}
 namespace {
 bool validUserName(const char* s) {
     const size_t n = s ? strlen(s) : 0;
@@ -126,11 +139,11 @@ Status AuthService::loginComplete(const char* name, const uint8_t (&h)[32], uint
     fails_ = 0;
     std::lock_guard<std::mutex> guard(sessionMutex_);
     // STOP can refresh lastMs outside the firmware lock. Sample under the same mutex.
-    if (sessionClock_) now = sessionClock_();
+    const uint64_t sessionNow = sessionClock_();
     Session* slot = nullptr;
     for (size_t i = 0; i < kMaxSessions; ++i) {
         Session& s = sessions_[i];
-        if (s.used && now - s.lastMs >= kSessionIdleMs) s.used = false; // expired
+        if (s.used && sessionNow - s.lastMs >= kSessionIdleMs) s.used = false; // expired
         if (!s.used && !slot) slot = &s;
     }
     if (!slot) return Status::LimitReached;                    // no eviction: an attacker must not kick a real operator out
@@ -138,7 +151,7 @@ Status AuthService::loginComplete(const char* name, const uint8_t (&h)[32], uint
     if (!rng_.fill(rnd, sizeof rnd)) return Status::StorageError;
     static const char* H = "0123456789abcdef";
     for (size_t i = 0; i < 16; ++i) { slot->token[2 * i] = H[rnd[i] >> 4]; slot->token[2 * i + 1] = H[rnd[i] & 15]; }
-    slot->token[32] = 0; slot->used = true; slot->role = static_cast<Role>(u->role); slot->lastMs = now;
+    slot->token[32] = 0; slot->used = true; slot->role = static_cast<Role>(u->role); slot->lastMs = sessionNow;
     memcpy(token, slot->token, 33); role = slot->role;
     return Status::Ok;
 }
@@ -171,16 +184,16 @@ void AuthService::logout(const char* token) {
     for (size_t i = 0; i < kMaxSessions; ++i) if (sessions_[i].used && ctEqualStr(sessions_[i].token, token, 32)) sessions_[i].used = false;
 }
 
-Role AuthService::check(const char* token, uint32_t now) {
+Role AuthService::check(const char* token) {
     if (!token || strlen(token) != 32) return Role::None;
     std::lock_guard<std::mutex> guard(sessionMutex_);
-    if (sessionClock_) now = sessionClock_();
+    const uint64_t sessionNow = sessionClock_();
     Role found = Role::None;
     for (size_t i = 0; i < kMaxSessions; ++i) {
         Session& s = sessions_[i];
         if (!s.used) continue;
-        if (now - s.lastMs >= kSessionIdleMs) { s.used = false; continue; }
-        if (ctEqualStr(s.token, token, 32)) { s.lastMs = now; found = s.role; }
+        if (sessionNow - s.lastMs >= kSessionIdleMs) { s.used = false; continue; }
+        if (ctEqualStr(s.token, token, 32)) { s.lastMs = sessionNow; found = s.role; }
     }
     return found;
 }
@@ -363,7 +376,7 @@ void ApiService::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
     }
     const bool isLogin = c.nseg == 2 && !strcmp(c.seg[0], "auth") && !strcmp(c.seg[1], "login") && !strcmp(req.method, "POST");
     if (!isLogin) {
-        c.role = auth_.check(req.token, now);
+        c.role = auth_.check(req.token);
         if (c.role == Role::None) { failRaw(out, 401, "UNAUTHORIZED", "Cần đăng nhập"); return; }
     }
     if (req.body && req.bodyLen) {
