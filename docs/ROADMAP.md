@@ -8,7 +8,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 
 | Issue | Ưu tiên | Trạng thái | Bị chặn bởi |
 |---|---|---|---|
-| #1 STOP vật lý, watchdog, interlock | P0 | Một phần. Tác vụ riêng tắt LED khi hết hạn, GPIO34 hoặc STOP USB/HTTP hợp lệ ngay cả khi khóa chung bận. Sau boot và STOP bắt buộc `rearm` trước `unlock`. Lỗi khởi tạo cần kiểm tra lại khi boot. `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
+| #1 STOP vật lý, watchdog, interlock | P0 | Một phần. Tác vụ riêng tắt LED khi hết hạn, GPIO34 hoặc STOP USB/HTTP hợp lệ ngay cả khi khóa chung bận. USB loại lệnh cũ qua STOP và cửa sổ nhả. Sau boot và STOP vật lý bắt buộc `rearm` trước `unlock`. Lỗi khởi tạo cần kiểm tra lại khi boot. `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
 | #2 DS3231/NTP + ngân sách ngày bền | P0 | Một phần (2026-12-03): DS3231 (đặt giờ qua USB) và giới hạn ngày bền đã gắn trong firmware; host test + mô phỏng 15/15. Thiết kế: `docs/superpowers/specs/2026-12-03-rtc-daily-budget-design.md`. NTP để sau. CHƯA chạy trên DS3231/board thật; chưa có giới hạn tổng mọi vùng; phải đặt giới hạn thật cho từng vùng trước khi dùng nước, và bỏ `bench on` cùng lúc với chặn LED | board thật (chủ sở hữu) |
 | #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 đã đóng; hai mục còn lại chuyển sang #14 | #14 |
 | #4 Runner Velxio + cổng CI | P1 | Đã đóng (2026-12-03): ảnh ghim digest, loopback, bất biến liên tục, PASS/FAIL/BLOCKED + report.json; chủ sở hữu xác nhận đã huỷ token Wokwi. CHƯA kiểm: chạy lại hoàn toàn offline; job mô phỏng `workflow_dispatch` chưa từng chạy trên GitHub | không |
@@ -23,7 +23,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #13 Sơ đồ đấu dây/chọn phần cứng | P1 | Một phần: bản nháp mạch 12V hai van có bảng từng dây (2026-12-04, `docs/VALVE_WIRING.md`), chưa lắp, chưa chọn van/nguồn | số đo/ảnh từ chủ sở hữu |
 | #14 Cổng triển khai vật lý | P0 | Chưa thực hiện | #1, #2, #8, #13 + tích hợp mạng |
 | #15 Đồng bộ tài liệu | P1 | Tài liệu này | không |
-| #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Đếm cạnh bật lúc ghi flash và chờ khóa trên host. Velxio bắt cạnh lên sau STOP, chưa tạo được hàng đợi qua serial, chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
+| #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Đếm cạnh bật khi còn lệnh USB cũ, lúc ghi flash và chờ khóa trên host. Velxio bắt cạnh lên sau STOP, chưa tạo được hàng đợi qua serial, chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
 | #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: chưa kiểm mất điện thật, chưa có API lịch | #7, #8 cho phần còn lại |
 | #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Đã sửa (2026-12-03), host test: lịch được lưu lại sau khi đổi zone; lúc boot, lịch của zone đã xoá bị bỏ và lịch vượt max bị tắt thay vì fault. Giới hạn: nếu mọi lần lưu lịch đều lỗi trong khi hạ rồi nâng lại max, lịch có thể bật lại sau reboot. Chưa thử mất điện thật | #7, #8 cho phần còn lại |
 | #19 request_id gửi lại có thể tưới lần hai | P1 | Đã sửa (2026-12-03), host test: trả 409 `REQUEST_ALREADY_PROCESSED`. Chỉ nhớ 8 mã gần nhất, mất khi reboot (docs/API_SPEC.md) | không |
@@ -424,3 +424,31 @@ khỏi khóa có kiểm tra revision. Giữ LED-only và khóa sau reset.
 - Velxio PASS 16/16, `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh` trên esp32dev.
 - LED bench BLOCKED, chưa có phép.
 - Hydraulic BLOCKED, chưa có phép.
+
+## #1, #16 — Lệnh USB cũ qua STOP (2026-12-21)
+
+Trên host, khi A chạy và B chờ, STOP HTTP của operator gặp hàng đợi USB
+`unlock`, `a 1`. Với GPIO34, hàng đợi có thêm `status`, `rearm` và vòng lặp
+chờ 51 ms sau mẫu HIGH đầu tiên. Trước sửa, cả hai ca đều bật A lần thứ hai
+dù không có byte mới (kiểm thử đỏ ở `19eb348`). Sau sửa chỉ có cạnh lên ban
+đầu, A/B tắt, hàng đợi trống và máy khóa. Kiểm tra lại bằng `sh tests/run.sh`.
+
+StopCutoff đổi thế hệ khi nhận STOP phần mềm hoặc mẫu LOW đầu tiên. USB
+ghi nhận thế hệ trước khi đọc byte đầu dòng và kiểm tra khi rút lệnh,
+rồi kiểm tra lại sau khi lấy mẫu STOP ngay trước khi xử lý. Trong khi
+còn STOP phần mềm hoặc chưa xác nhận HIGH liên tục 50 ms, dòng điều
+khiển mới cũng bị loại (`STOP_ACTIVE stale`). Vẫn nhận `stop`, `!`,
+`lock` và `status`. Sau STOP vật lý cần gửi mới `rearm`, `unlock` và lệnh
+chạy. STOP HTTP vẫn kiểm tra phiên, phương thức, đường dẫn và JSON.
+
+Điểm kiểm tra cuối phân định lệnh đã bắt đầu thực thi. Nếu STOP đến sau
+đó, khóa GPIO chặn bật lại cho tới khi lõi xử lý STOP. Không hoàn tác
+thay đổi cấu hình đã bắt đầu. Chưa biết thời điểm byte đến bộ đệm UART
+trước khi phần mềm đọc. Chưa đo tràn RX, độ trễ, stack hoặc Wi-Fi trên bo.
+Giữ LED-only. Bàn LED và thủy lực BLOCKED.
+
+Kết quả nhánh trên #30 (mã nguồn `2e03185`, tài liệu đang sửa khi chạy).
+Host PASS 231/231, socket STOP PASS, runner và MCP PASS 36/36. Cả hai
+cấu hình `pio run` PASS. Velxio esp32dev PASS 16/16, ca 16 nhận
+`STOP_ACTIVE stale` khi nối `rea` trước LOW với `rm` sau nhả. Xem
+README và TEST_RESULTS.txt để chạy lại. Mô phỏng không có HTTP.
