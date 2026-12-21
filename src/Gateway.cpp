@@ -18,7 +18,7 @@ void ApiGateway::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
             LoginPre pre; memset(&pre, 0, sizeof pre);
             uint8_t salt[16]; uint32_t it = 0;
             const size_t pwLen = strlen(pw);
-            { Guard g(lock_); pre.st = auth_.loginPrepare(name, now, salt, it); }
+            { Guard g(lock_); pre.st = auth_.loginPrepare(name, loginClock_ ? loginClock_() : now, salt, it); }
             if (pre.st == Status::Ok) {                       // hash with the lock RELEASED
                 if (pwLen == 0 || pwLen > kPasswordMax) {
                     pre.st = Status::InvalidPayload;          // invalid password length: 401 + rate-limited, never 503
@@ -28,7 +28,7 @@ void ApiGateway::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
                 }
             }
             memset(pw, 0, sizeof pw);
-            { Guard g(lock_); api_.handleLogin(req, pre, now, out); }
+            { Guard g(lock_); api_.handleLogin(req, pre, loginClock_ ? loginClock_() : now, out); }
             memset(&pre, 0, sizeof pre);
             return;
         }
@@ -37,14 +37,14 @@ void ApiGateway::handle(const ApiRequest& req, uint32_t now, ApiResponse& out) {
     api_.handle(req, now, out);
 }
 
-Status provisionUser(AuthService& auth, PasswordHasher& hasher, Lockable& lock, const char* name, const char* password, Role role) {
+Status provisionUser(AuthService& auth, PasswordHasher& hasher, Lockable& lock, const char* name, const char* password, Role role, const IrrigationEngine* engine) {
     uint8_t salt[16]; uint32_t it = 0; uint8_t h[32];
     Status s;
     { Guard g(lock); s = auth.addUserPrepare(name, password, role, salt, it); }
     if (s != Status::Ok) return s;
     const CryptoResult cr = hasher.hash(salt, it, password, h);
     if (cr != CryptoResult::Ok) { memset(h, 0, sizeof h); return cr == CryptoResult::Busy ? Status::Busy : Status::StorageError; }
-    { Guard g(lock); s = auth.addUserFinish(name, role, salt, it, h); }
+    { Guard g(lock); s = engine && engine->state() != State::Locked ? Status::Busy : auth.addUserFinish(name, role, salt, it, h); }
     memset(h, 0, sizeof h);
     return s;
 }

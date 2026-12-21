@@ -155,7 +155,7 @@ struct UserJob {
 } ujob;
 bool userPending = false;
 void userJobFn(void*) { // runs on the crypto worker: hash without holding the firmware lock
-    ujob.st = provisionUser(auth, crypto.directHasher(), fwLock, ujob.name, ujob.pass, ujob.role);
+    ujob.st = provisionUser(auth, crypto.directHasher(), fwLock, ujob.name, ujob.pass, ujob.role, &engine);
     memset(ujob.pass, 0, sizeof ujob.pass);
     ujob.done.store(true, std::memory_order_release);
 }
@@ -372,6 +372,7 @@ void setup() {
     crypto.setLock(&fwLock);
     api.attach(sched, boardPort);
     if (cryptoOk) api.begin();
+    gateway.setLoginClock(nowMs);
     auth.setStore(&authStore);
     static AuthState as;
     const LoadResult ar = authStore.load(as);

@@ -10,12 +10,14 @@ class Lockable { public: virtual ~Lockable() = default; virtual void lock() = 0;
 class ApiGateway : public ApiHandler {
 public:
     ApiGateway(ApiService& api, AuthService& auth, PasswordHasher& hasher, Lockable& lock) : api_(api), auth_(auth), hasher_(hasher), lock_(lock) {}
+    void setLoginClock(uint32_t (*clock)()) { loginClock_ = clock; }
     void handle(const ApiRequest& req, uint32_t now, ApiResponse& out) override;
 private:
+    uint32_t (*loginClock_)() = nullptr;
     ApiService& api_; AuthService& auth_; PasswordHasher& hasher_; Lockable& lock_;
 };
 
 // Provisioning from the serial console: salt + hash phases outside the lock, durable account creation under it.
 // Runs on a worker (never the loop). Returns Ok, Busy (hasher/rate), InvalidPayload, LimitReached or StorageError.
-Status provisionUser(AuthService& auth, PasswordHasher& hasher, Lockable& lock, const char* name, const char* password, Role role);
+Status provisionUser(AuthService& auth, PasswordHasher& hasher, Lockable& lock, const char* name, const char* password, Role role, const IrrigationEngine* engine = nullptr);
 }

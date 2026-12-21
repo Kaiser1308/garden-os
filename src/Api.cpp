@@ -27,6 +27,12 @@ bool AuthService::hasAdmin() const {
     return false;
 }
 
+bool AuthService::canAppend(Role role) const {
+    if (userCount_ < kMaxUsers - 1) return true;
+    if (userCount_ == kMaxUsers - 1) return role == Role::Admin || hasAdmin();
+    return userCount_ == kMaxUsers && role == Role::Admin && !hasAdmin();
+}
+
 bool AuthService::persist() {
     if (!store_) return true;
     static AuthState s; memset(&s, 0, sizeof s); s.count = static_cast<uint32_t>(userCount_);
@@ -35,18 +41,18 @@ bool AuthService::persist() {
 }
 
 Status AuthService::addUserPrepare(const char* name, const char* password, Role role, uint8_t (&salt)[16], uint32_t& iterations) {
-    if (!validUserName(name) || !validPassword(password) || role == Role::None) return Status::InvalidPayload;
+    if (!validUserName(name) || (role != Role::Operator && role != Role::Admin) || !validPassword(password)) return Status::InvalidPayload;
     for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
-    if (userCount_ >= kMaxUsers || (userCount_ == kMaxUsers - 1 && role != Role::Admin && !hasAdmin())) return Status::LimitReached;
+    if (!canAppend(role)) return Status::LimitReached;
     if (!rng_.fill(salt, 16)) return Status::StorageError;
     iterations = iterations_;
     return Status::Ok;
 }
 
 Status AuthService::addUserFinish(const char* name, Role role, const uint8_t (&salt)[16], uint32_t iterations, const uint8_t (&hash)[32]) {
-    if (!validUserName(name) || role == Role::None || iterations < kPbkdf2MinIterations || iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
+    if (!validUserName(name) || (role != Role::Operator && role != Role::Admin) || iterations < kPbkdf2MinIterations || iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
     for (size_t i = 0; i < userCount_; ++i) if (strcmp(users_[i].name, name) == 0) return Status::InvalidPayload;
-    if (userCount_ >= kMaxUsers || (userCount_ == kMaxUsers - 1 && role != Role::Admin && !hasAdmin())) return Status::LimitReached;
+    if (!canAppend(role)) return Status::LimitReached;
     User& u = users_[userCount_];
     memset(&u, 0, sizeof u);
     strcpy(u.name, name); u.role = static_cast<uint8_t>(role); u.version = 1; u.iterations = iterations;
@@ -67,15 +73,25 @@ Status AuthService::addUser(const char* name, const char* password, Role role) {
     return s;
 }
 
-Status AuthService::restore(const AuthState& s) {
-    if (s.count > kMaxUsers) return Status::InvalidPayload;
+bool AuthService::validSnapshot(const AuthState& s) {
+    if (s.count > kAuthCapacity) return false;
+    if (s.count == kAuthCapacity) {
+        for (size_t i = 0; i < kMaxUsers; ++i)
+            if (s.users[i].role != static_cast<uint8_t>(Role::Operator)) return false;
+        if (s.users[kMaxUsers].role != static_cast<uint8_t>(Role::Admin)) return false;
+    }
     for (uint32_t i = 0; i < s.count; ++i) {
         const AuthUser& u = s.users[i];
-        if (memchr(u.name, 0, sizeof u.name) == nullptr || !validUserName(u.name)) return Status::InvalidPayload;
-        if (u.role != static_cast<uint8_t>(Role::Admin) && u.role != static_cast<uint8_t>(Role::Operator)) return Status::InvalidPayload;
-        if (u.version != 1 || u.iterations < kPbkdf2MinIterations || u.iterations > kPbkdf2MaxIterations) return Status::InvalidPayload;
-        for (uint32_t j = 0; j < i; ++j) if (!strcmp(s.users[j].name, u.name)) return Status::InvalidPayload;
+        if (memchr(u.name, 0, sizeof u.name) == nullptr || !validUserName(u.name)) return false;
+        if (u.role != static_cast<uint8_t>(Role::Admin) && u.role != static_cast<uint8_t>(Role::Operator)) return false;
+        if (u.version != 1 || u.iterations < kPbkdf2MinIterations || u.iterations > kPbkdf2MaxIterations) return false;
+        for (uint32_t j = 0; j < i; ++j) if (!strcmp(s.users[j].name, u.name)) return false;
     }
+    return true;
+}
+
+Status AuthService::restore(const AuthState& s) {
+    if (!validSnapshot(s)) return Status::InvalidPayload;
     memset(users_, 0, sizeof users_);
     for (uint32_t i = 0; i < s.count; ++i) users_[i] = s.users[i];
     userCount_ = s.count;

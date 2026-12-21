@@ -37,7 +37,9 @@ struct Env {
 };
 static std::string loginBody(const char* u, const char* p) { return std::string("{\"username\":\"") + u + "\",\"password\":\"" + p + "\"}"; }
 
+#include "provision_cases.h"
 int main() {
+    provisioningCases();
     { Env x; assert(provisionUser(x.auth, x.hh, x.lk, "admin", "correct-horse", Role::Admin) == Status::Ok);
       assert(x.hh.calls == 1 && x.lk.depth == 0 && x.lk.locks == 2);                         // two short locked phases, hash outside
       ApiResponse r; assert(x.call("POST", "/api/v1/auth/login", loginBody("admin", "correct-horse"), nullptr, r) == 200);

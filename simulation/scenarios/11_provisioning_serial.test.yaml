@@ -24,6 +24,11 @@ steps:
   - wait-serial: 'NET off (not provisioned)'
   - write-serial: "net\n"
   - wait-serial: 'NET provisioned=0 wifi=1 users=1 state=off'
+  - write-serial: "user_add bob admin Zq9-admin-secret\n"
+  - wait-serial: 'USER_ADD started'
+  - wait-serial: 'USER_ADD_FAILED INVALID'
+  - write-serial: "net\n"
+  - wait-serial: 'NET provisioned=0 wifi=1 users=1 state=off'
   - write-serial: "user_add admin admin Zq9-admin-secret\n"
   - wait-serial: 'USER_ADD started'
   - wait-serial: 'OK user added'
