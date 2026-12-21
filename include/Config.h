@@ -46,6 +46,7 @@ struct ConfigState {
     DeviceConfig devices[kMaxDevices]; uint8_t deviceCount = 0;
     ZoneConfig zones[kMaxZones]; uint8_t zoneCount = 0;
     uint32_t revision = 1;
+    char deviceName[kNameMax + 1] = "Garden OS"; // append only, legacy NVS ends after revision
 };
 
 enum class IdKind { Device, Zone };
@@ -88,6 +89,9 @@ public:
     ConfigManager(IrrigationEngine& engine, IdAllocator& ids, ConfigStorage& storage)
         : engine_(engine), ids_(ids), storage_(storage) {}
     uint32_t revision() const { return state_.revision; }
+
+    const char* deviceName() const { return state_.deviceName; }
+    Status renameController(const char* name, uint32_t expectedRev);
 
     // Devices. Updates/deletes require the caller's last-seen revision.
     Status createDevice(const DeviceInput& in, char (&outId)[kIdLen]);

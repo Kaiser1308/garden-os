@@ -74,6 +74,21 @@ bool RedundantRecord::save(const uint8_t* data, size_t len) {
     return true;
 }
 
+LoadResult DurableConfigStorage::load(ConfigState& c) {
+    static_assert(sizeof(ConfigState) <= kMaxRecordPayload, "config exceeds NVS record");
+    // Old snapshots are the exact prefix ending after revision. Never accept
+    // an intermediate length. Migration is deferred until a successful edit.
+    ConfigState candidate{};
+    size_t len = 0;
+    LoadResult r = obj_.load(reinterpret_cast<uint8_t*>(&candidate), sizeof candidate, len);
+    if (r == LoadResult::Ok) {
+        if (len == offsetof(ConfigState, deviceName) || len == sizeof candidate) c = candidate;
+        else r = LoadResult::Corrupt;
+    }
+    blocked_ = r == LoadResult::Corrupt;
+    return r;
+}
+
 bool DurableIdAllocator::next(IdKind kind, uint32_t& out) {
     if (!ok_) return false;
     const int i = kind == IdKind::Device ? 0 : 1;

@@ -218,6 +218,7 @@ void bootStack() {
     snprintf(msg, sizeof msg, "CONFIG zones=%u devices=%u rev=%lu", static_cast<unsigned>(cfg.zoneCount()),
         static_cast<unsigned>(cfg.deviceCount()), static_cast<unsigned long>(cfg.revision()));
     say(msg);
+    if (ok) say(!strcmp(cfg.deviceName(), "Garden OS") ? "CONFIG_NAME default" : "CONFIG_NAME custom");
 }
 void command(const char* cmd) {
     safety.enforceStop(millis()); // physical STOP before any command: a command that ticks the queue must not dispatch a queued zone

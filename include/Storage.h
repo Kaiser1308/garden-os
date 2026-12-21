@@ -77,13 +77,13 @@ private:
 class DurableConfigStorage : public ConfigStorage {
 public:
     explicit DurableConfigStorage(BlobStore& s) : obj_(s, "cfg", 0x47434647u) {}
-    bool save(const ConfigState& c) override { return !blocked_ && obj_.save(c); }
+    bool save(const ConfigState& c) override { return !blocked_ && obj_.save(reinterpret_cast<const uint8_t*>(&c), sizeof c); }
     // Corrupt => caller must keep outputs locked and require explicit recovery (never auto-format). Saves are refused until a
     // load succeeds: the config in RAM is then empty and would replace the real one.
-    LoadResult load(ConfigState& c) { const LoadResult r = obj_.load(c); blocked_ = r == LoadResult::Corrupt; return r; }
+    LoadResult load(ConfigState& c);
 private:
     bool blocked_ = false;
-    DurableObject<ConfigState> obj_;
+    RedundantRecord obj_;
 };
 class DurableScheduleStorage : public ScheduleStorage {
 public:

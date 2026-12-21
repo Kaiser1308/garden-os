@@ -22,6 +22,29 @@ static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
 int main() {
+    { Mem s; Fake f; IrrigationEngine e(f); e.begin(); MemoryIdAllocator ids;
+      RedundantRecord old(s, "cfg", 0x47434647u);
+      ConfigState seed{}; seed.revision = 7;
+      const auto* bytes = reinterpret_cast<const uint8_t*>(&seed);
+      const size_t legacySize = offsetof(ConfigState, deviceName);
+      assert(old.save(bytes, legacySize));
+      DurableConfigStorage ds(s); ConfigManager m(e, ids, ds); ConfigState loaded;
+      assert(ds.load(loaded) == LoadResult::Ok && m.restore(loaded) == Status::Ok);
+      assert(m.revision() == 7 && !strcmp(m.deviceName(), "Garden OS"));
+      assert(m.renameController("Vườn", 7) == Status::Ok);
+      s.tearAfter = 20;
+      assert(m.renameController("Other", 8) == Status::StorageError && m.revision() == 8);
+      DurableConfigStorage reboot(s); ConfigManager after(e, ids, reboot);
+      assert(reboot.load(loaded) == LoadResult::Ok && after.restore(loaded) == Status::Ok);
+      assert(!strcmp(after.deviceName(), "Vườn") && after.revision() == 8);
+      assert(after.renameController("Vườn", 8) == Status::Ok && after.revision() == 8);
+      memset(loaded.deviceName, 'x', sizeof loaded.deviceName);
+      assert(after.restore(loaded) == Status::InvalidPayload);
+      s.tearAfter = -1;
+      RedundantRecord malformed(s, "cfg", 0x47434647u);
+      assert(malformed.save(bytes, legacySize + 1));
+      assert(reboot.load(loaded) == LoadResult::Corrupt && !reboot.save(seed));
+      PASS("legacy config defaults, rename survives torn next write, malformed sizes and names refused"); }
     { assert(crc32(reinterpret_cast<const uint8_t*>("123456789"), 9) == 0xCBF43926u); PASS("crc32 known vector"); }
     {
         Mem store;

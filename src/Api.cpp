@@ -424,9 +424,25 @@ void ApiService::route(Ctx& c) {
             }
             w.endObj(); done(w, 200); return;
         }
-        if (!strcmp(s[1], "config")) { // read-only: these limits are fixed in the firmware
-            if (!GET) { badMethod(); return; }
+        if (!strcmp(s[1], "config")) {
+            if (!GET && !PUT) { badMethod(); return; }
+            if (PUT) {
+                if (needAdmin()) return;
+                const JsonField* name = fld(c.body, "device_name", JsonType::String);
+                const JsonField* rev = fld(c.body, "config_revision", JsonType::Number);
+                if (!name || !rev || c.body.size() != 2) { fail(o, Status::InvalidPayload); return; }
+                if (safety_.mode() == SafetyMode::Fault) { fail(o, Status::SafetyFault); return; }
+                if (safety_.mode() != SafetyMode::Locked) {
+                    failRaw(o, 409, "NOT_LOCKED", "Cần khóa hệ thống trước khi đổi tên"); return;
+                }
+                const Status st = cfg_.renameController(name->str, rev->num);
+                if (st == Status::RevisionConflict) {
+                    failData(o, "REVISION_CONFLICT", "Cấu hình đã thay đổi, hãy tải lại", "config_revision", cfg_.revision()); return;
+                }
+                if (st != Status::Ok) { fail(o, st); return; }
+            }
             JsonOut w(o.body, sizeof o.body); begin(w); w.beginObj(); w.kv("timezone", "Asia/Ho_Chi_Minh"); w.kv("max_session_sec", kHardCapSec);
+            w.kv("device_name", cfg_.deviceName()); w.kv("config_revision", cfg_.revision());
             w.kv("max_daily_limit_sec", kMaxDailyLimitSec); w.kv("max_zones", static_cast<uint32_t>(kMaxZones)); w.kv("max_automations", static_cast<uint32_t>(kMaxSchedules));
             w.kv("min_priority", static_cast<uint32_t>(kMinPriority)); w.kv("max_priority", static_cast<uint32_t>(kMaxPriority));
             w.key("channels"); w.beginArr(); bool more = false;

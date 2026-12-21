@@ -4,6 +4,7 @@ author: 'Garden OS'
 steps:
   - wait-serial: 'GARDEN_OS_BOOT'
   - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - wait-serial: 'CONFIG_NAME default'
   - write-serial: "bench on\n"
   - wait-serial: 'BENCH on'
   - write-serial: "unlock\n"
@@ -19,6 +20,7 @@ steps:
   - wait-serial: 'REBOOTING'
   - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
   - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - wait-serial: 'CONFIG_NAME default'
   - delay: 500ms
   - expect-pin:
       part-id: esp
@@ -51,3 +53,4 @@ steps:
   - wait-serial: 'REBOOTING'
   - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
   - wait-serial: 'CONFIG zones=2 devices=2 rev=5'
+  - wait-serial: 'CONFIG_NAME default'

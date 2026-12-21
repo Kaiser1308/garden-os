@@ -108,9 +108,39 @@ uint32_t idNumber(const char* id, const char* prefix) { // 0 unless id is exactl
 }
 }
 
+namespace {
+// Reject malformed UTF-8, overlong sequences, surrogates and C1 controls.
+bool validControllerName(const char* name) {
+    if (!validName(name)) return false;
+    const auto* p = reinterpret_cast<const unsigned char*>(name);
+    while (*p) {
+        const unsigned char lead = *p++;
+        if (lead < 0x80) continue;
+        if (lead < 0xc2 || lead > 0xf4) return false;
+        if ((lead == 0xc2 && *p < 0xa0) || (lead == 0xe0 && *p < 0xa0) ||
+            (lead == 0xed && *p >= 0xa0) || (lead == 0xf0 && *p < 0x90) ||
+            (lead == 0xf4 && *p >= 0x90)) return false;
+        const int count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        for (int i = 0; i < count; ++i) if ((*p++ & 0xc0) != 0x80) return false;
+    }
+    return true;
+}
+}
+
+Status ConfigManager::renameController(const char* name, uint32_t expectedRev) {
+    if (expectedRev != revision()) return Status::RevisionConflict;
+    if (!validControllerName(name)) return Status::InvalidPayload;
+    if (!strcmp(name, state_.deviceName)) return Status::Ok;
+    ConfigState candidate = state_;
+    memset(candidate.deviceName, 0, sizeof candidate.deviceName);
+    copyStr(candidate.deviceName, sizeof candidate.deviceName, name);
+    return commit(candidate);
+}
+
 Status ConfigManager::restore(const ConfigState& s) {
     if (engine_.state() != State::Locked) return Status::Busy;
     uint32_t maxDev = 0, maxZone = 0;
+    if (!memchr(s.deviceName, 0, sizeof s.deviceName) || !validControllerName(s.deviceName)) return Status::InvalidPayload;
     if (s.deviceCount > kMaxDevices || s.zoneCount > kMaxZones || s.revision == 0) return Status::InvalidPayload;
     auto termed = [](const char* p, size_t cap) { return memchr(p, 0, cap) != nullptr; };
     for (uint8_t i = 0; i < s.deviceCount; ++i) {

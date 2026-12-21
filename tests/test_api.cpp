@@ -52,6 +52,39 @@ static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
 int main() {
+    { Env x;
+      const char* path = "/api/v1/system/config";
+      const char* edit = R"({"device_name":"Vườn nhà","config_revision":1})";
+      assert(x.call("GET", path, nullptr, x.opTok) == 200 && x.has("Garden OS") && x.has("\"config_revision\":1"));
+      assert(x.call("PUT", path, edit) == 401);
+      assert(x.call("PUT", path, edit, x.opTok) == 403);
+      assert(x.call("PUT", path, R"({"device_name":"A","device_name":"B","config_revision":1})", x.adminTok) == 400);
+      for (const char* bad : {R"({"device_name":"A"})", R"({"device_name":true,"config_revision":1})",
+          R"({"device_name":"   ","config_revision":1})", R"({"device_name":"a\nb","config_revision":1})",
+          R"({"device_name":"A","config_revision":1,"gpio":25})", R"({"device_name":"A","config_revision":1,"max_session_sec":61})",
+          R"({"device_name":"A","config_revision":1,"paused":false})", R"({"device_name":"12345678901234567890123456789012","config_revision":1})",
+          "{\"device_name\":\"\xe0\x80\x80\",\"config_revision\":1}"})
+          assert(x.call("PUT", path, bad, x.adminTok) == 422);
+      x.st.fail = true;
+      assert(x.call("PUT", path, edit, x.adminTok) == 500 && x.has("STORAGE_ERROR"));
+      assert(x.m.revision() == 1 && !strcmp(x.m.deviceName(), "Garden OS"));
+      x.st.fail = false;
+      assert(x.call("PUT", path, edit, x.adminTok) == 200 && x.has("Vườn nhà") && x.has("\"config_revision\":2"));
+      assert(x.call("PUT", path, edit, x.adminTok) == 409 && x.has("REVISION_CONFLICT") && x.has("\"config_revision\":2"));
+      x.mkDevice(0);
+      assert(x.call("PUT", path, R"({"device_name":"A","config_revision":2})", x.adminTok) == 409 && x.has("\"config_revision\":3"));
+      const std::string maxName = std::string(62, '\\');
+      const std::string body = "{\"device_name\":\"" + maxName + "\",\"config_revision\":3}";
+      assert(x.call("PUT", path, body.c_str(), x.adminTok) == 200 && x.has(maxName.c_str()) && x.has("\"error\":null}"));
+      assert(strlen(x.r.body) < 512 && x.has("\"max_session_sec\":60") && x.m.revision() == 4);
+      x.st.fail = true;
+      assert(x.call("PUT", path, R"({"device_name":"A","config_revision":3})", x.adminTok) == 409);
+      x.unlock();
+      assert(x.call("PUT", path, edit, x.adminTok) == 409 && x.has("NOT_LOCKED"));
+      x.sup.raiseFault(FaultReason::BootCheck, x.now);
+      assert(x.call("PUT", path, edit, x.adminTok) == 409 && x.has("SAFETY_FAULT"));
+      assert(x.f.energize_ == 0);
+      PASS("controller rename requires locked admin, strict schema, current shared revision and durable save"); }
     { JsonObject j;
       assert(j.parse("{}", 2) && j.size() == 0);
       assert(j.parse(" {\"a\" : \"x\\u1ea7\" , \"n\":42,\"b\":true} ", 31) || true);
@@ -290,7 +323,7 @@ int main() {
       assert(x.call("DELETE", one.c_str(), nullptr, x.adminTok, ("schedule_revision=" + std::to_string(sc.revision())).c_str()) == 200 && sc.count() == 0);
       assert(x.call("GET", one.c_str(), nullptr, x.adminTok) == 404 && x.has("AUTOMATION_NOT_FOUND"));
       PASS("automations: edit, stale revision, failed save, run now, disable, delete");
-      assert(x.call("GET", "/api/v1/system/config", nullptr, x.opTok) == 200 && x.has("\"max_session_sec\":60") && x.has("\"channels\":[0,1]") && x.call("PUT", "/api/v1/system/config", "{}", x.adminTok) == 405);
+      assert(x.call("GET", "/api/v1/system/config", nullptr, x.opTok) == 200 && x.has("\"max_session_sec\":60") && x.has("\"channels\":[0,1]") && x.call("PUT", "/api/v1/system/config", "{}", x.adminTok) == 422);
       assert(x.call("GET", "/api/v1/system/info", nullptr, x.opTok) == 403 && x.call("GET", "/api/v1/system/info", nullptr, x.adminTok) == 200 && x.has("1234"));
       const char* t = "{\"time\":\"2026-12-04 07:00:00\"}";
       assert(x.call("POST", "/api/v1/system/time", t, x.opTok) == 403 && x.call("POST", "/api/v1/system/time", t, x.adminTok) == 409 && x.has("NOT_LOCKED") && port.got.empty());
