@@ -18,6 +18,7 @@
 using namespace garden;
 #ifdef SOCKET_TEST
 #include "socket_fixture.h"
+namespace garden { bool noQueueSlots() { return access("full", F_OK) == 0; } }
 #endif
 
 static uint32_t nowMs() { static const auto t0 = std::chrono::steady_clock::now(); return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); }
@@ -29,8 +30,10 @@ struct Valves : Output {
 };
 struct CfgStore : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct Lock : LockStore { bool v = false; LoadResult load(bool& l) override { l = v; return LoadResult::Ok; } bool save(bool l) override { v = l; return true; } };
-struct Bud : BudgetStore { LoadResult load(BudgetRecord&) override { return LoadResult::Empty; } bool save(const BudgetRecord&) override {
+struct Bud : BudgetStore { LoadResult load(BudgetRecord&) override { return LoadResult::Empty; } bool save(const BudgetRecord& record) override {
+    (void)record;
 #ifdef SOCKET_TEST
+    std::ofstream("writes", std::ios::app) << record.totalSec << "\n";
     return access("fail-budget", F_OK) != 0;
 #else
     return true;

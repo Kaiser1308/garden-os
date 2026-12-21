@@ -26,7 +26,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #16 Serial stop-all bật chớp zone đang chờ | P1 | Đã sửa (merge vào master 2026-12-03): `TaskManager::stopAll` không dispatch; host test. Không mô phỏng được (không tạo được hàng đợi qua serial); chưa đo trên bàn thử LED | bàn thử LED (chủ sở hữu) |
 | #17 `Scheduler::remove` báo Ok khi lưu lỗi | P1 | Xem [kiểm thử API](#api-loopback). Phần `remove()` đã sửa (merge vào master 2026-12-03): lưu bền trước rồi mới đổi RAM, lỗi trả `StorageError`; host test lỗi ghi/ghi dở. CÒN: chưa kiểm mất điện thật, đã kiểm tra DELETE qua HTTP trên host | #7, #8 cho phần còn lại |
 | #18 Config commit để lại lịch cũ, boot sau bị fault | P1 | Đã sửa (2026-12-03), host test: lịch được lưu lại sau khi đổi zone; lúc boot, lịch của zone đã xoá bị bỏ và lịch vượt max bị tắt thay vì fault. Giới hạn: nếu mọi lần lưu lịch đều lỗi trong khi hạ rồi nâng lại max, lịch có thể bật lại sau reboot. Chưa thử mất điện thật | #7, #8 cho phần còn lại |
-| #19 request_id gửi lại có thể tưới lần hai | P1 | Xem [kiểm thử API](#api-loopback). Đã sửa (2026-12-03), host test: trả 409 `REQUEST_ALREADY_PROCESSED`. Chỉ nhớ 8 mã gần nhất, mất khi reboot (docs/API_SPEC.md) | không |
+| #19 request_id gửi lại có thể tưới lần hai | P1 | Xem [kiểm thử API](#api-loopback). Đã sửa (2026-12-03), host và HTTP loopback kiểm cả hai đường tưới, trả 409 `REQUEST_ALREADY_PROCESSED`. Chỉ nhớ 8 mã gần nhất, mất khi reboot (docs/API_SPEC.md) | không |
 | #20 Hai job crypto tranh chấp | P1 | Đã sửa (2026-12-03): `WorkerSlot` nhận job bằng atomic; host test nhiều thread. CHƯA chạy trên hai lõi ESP32 thật | board thật (chủ sở hữu) |
 | #21 Lỗi đọc NVS bị coi là bản ghi trống | P1 | Đã sửa (2026-12-03), host test: lỗi đọc = `Corrupt` (fault, khoá); cấu hình/lịch không đọc được thì không bị ghi đè. Nhánh lỗi của `NvsBlobStore` chưa từng chạy trên board/mô phỏng. Giới hạn: chưa có lệnh khôi phục khi bản ghi hỏng hẳn (phải xoá NVS qua USB); lõi Arduino tự xoá phân vùng NVS khi `nvs_flash_init` báo hết trang/khác phiên bản, sau đó firmware thấy bộ nhớ trống | #8 |
 | #22 Mất bộ đếm ID làm trùng ID | P2 | Đã sửa (2026-12-03), host test: bộ đếm được nâng quá mọi ID còn trong cấu hình. Giới hạn: ID của mục đã xoá có thể dùng lại nếu mất bộ đếm | không |
@@ -353,3 +353,9 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 - #7/#17: DELETE ghi dở trả 500, giữ lịch qua khởi động lại, không chạy lại tác vụ đã hủy. Xóa thành công vẫn mất lịch sau khởi động lại. Còn thiếu schema ghi cấu hình và thử ngắt nguồn thật.
 - #19: Cả hai đường chạy kiểm tra lỗi lưu ngân sách, mất lịch sử, xung đột mã và giới hạn theo phiên khởi động. Tối đa 8 zone, mỗi zone chỉ có một task, nên không thể lấp 16 chỗ qua API hợp lệ.
 - PASS host 218 ca (sh tests/run.sh), socket loopback (sh tests/socket.sh), hai bản dựng (pio run). LED và thủy lực BLOCKED, không nạp board.
+
+### #19 — Kiểm tra phát lại, 21-12-2026
+
+- PASS 220 ca host (`sh tests/run.sh`) và HTTP loopback (`sh tests/socket.sh`). Từng đường start và run có tiến trình mới, kiểm tra mã tác vụ, số lần bật đầu ra và ghi ngân sách. Fixture host hạ số chỗ xuống 0 để đi qua nhánh QUEUE_FULL. Bản Arduino vẫn có 16 chỗ.
+- Ghi ngân sách thất bại vẫn tạo tác vụ failed. Lệnh bị từ chối trước khi xếp hàng không chiếm mã. Sau 16 tác vụ kết thúc, mã còn nhớ trả 409 kèm mã tác vụ cũ. Mã mới thứ 8 thay mã cũ. Reboot xóa bộ nhớ chống lặp. Xem [giới hạn API](API_SPEC.md). Bộ nhớ ngân sách giả của socket khởi tạo trống mỗi lần chạy, không kiểm chứng NVS.
+- PASS `pio run` cho esp32dev và esp32dev_240_diag. LED và thủy lực BLOCKED. Không thay đổi giao thức serial, GPIO hay hành vi firmware. Velxio không gọi HTTP.

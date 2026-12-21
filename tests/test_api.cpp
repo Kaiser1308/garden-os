@@ -51,7 +51,113 @@ struct Env {
 static int count = 0;
 #define PASS(name) do { ++count; printf("PASS %s\n", name); } while (0)
 
+#ifdef REPLAY_TEST
+namespace garden {
+static bool full;
+bool noQueueSlots() { return full; }
+}
+
+static void replayWindow(bool automation, bool reboot) {
+    Env x;
+    struct Clock : WallClock {
+        bool valid() const override { return true; }
+        LocalTime now() const override { return {0, 300, 100}; }
+    } clock;
+    struct Ledger : BudgetStore {
+        bool fail = false;
+        int writes = 0;
+        LoadResult load(BudgetRecord&) override { return LoadResult::Empty; }
+        bool save(const BudgetRecord&) override { ++writes; return !fail; }
+    } ledger;
+    DailyBudget budget(ledger);
+    budget.begin();
+    x.q.setBudget(&budget, &clock);
+    struct Schedules : ScheduleStorage { bool save(const ScheduleState&) override { return true; } } store;
+    struct Port : SystemPort {
+        bool clockValid() override { return true; }
+        void localTime(char (&out)[20]) override { strcpy(out, "2026-12-04 05:00:00"); }
+        Status setLocalTime(const char*) override { return Status::Ok; }
+        uint32_t freeHeap() override { return 1234; }
+    } port;
+    Scheduler scheduler(x.m, x.q, clock);
+    scheduler.setStorage(&store);
+    x.m.addObserver(&scheduler);
+    x.api.attach(scheduler, port);
+    x.mkZone(x.mkDevice(0));
+    std::string route = "/api/v1/irrigation/start";
+    if (automation) {
+        assert(x.call("POST", "/api/v1/automations",
+            R"({"zone_id":"zone_001","enabled":true,"time":"06:05","days":"135","duration_sec":2})", x.adminTok) == 201);
+        route = "/api/v1/automations/" + x.idOf() + "/run";
+    }
+    auto request = [&](std::string key, int status, const char* result) {
+        std::string body = automation ? "{" : R"({"zone_id":"zone_001","duration_sec":2)";
+        if (!key.empty()) {
+            if (!automation) body += ",";
+            body += R"("request_id":")" + key + "\"";
+        }
+        body += "}";
+        assert(x.call("POST", route.c_str(), body.c_str(), x.opTok) == status && x.has(result));
+    };
+    auto stop = [&]() {
+        assert(x.call("POST", "/api/v1/irrigation/stop", R"({"zone_id":"zone_001"})", x.opTok) == 200);
+    };
+    auto unchanged = [&](std::string key, int status, const char* result) {
+        int edges = x.f.energize_, writes = ledger.writes;
+        auto total = budget.totalSec();
+        request(key, status, result);
+        assert(x.f.energize_ == edges && ledger.writes == writes && budget.totalSec() == total && !x.q.queuedCount());
+    };
+    assert(x.f.allInactive() && !x.q.queuedCount());
+    if (reboot) {
+        unchanged("original", 409, "LOCKED");
+        x.unlock();
+        request("original", 202, "task_001");
+        assert(x.f.energize_ == 1 && budget.totalSec() == 2);
+        return;
+    }
+    x.unlock();
+    full = true;
+    unchanged("failed", 409, "QUEUE_FULL");
+    full = false;
+    ledger.fail = true;
+    request("failed", 202, "failed");
+    ledger.fail = false;
+    unchanged("failed", 202, "task_001");
+    assert(x.has("failed") && !x.f.energize_ && !budget.totalSec());
+    request("original", 202, "task_002");
+    unchanged("original", 202, "running");
+    assert(x.has("task_002") && x.f.energize_ == 1 && budget.totalSec() == 2);
+    stop();
+    unchanged("original", 202, "cancelled");
+    for (int i = 0; i < 16; ++i) {
+        request("", 202, "running");
+        stop();
+        if (i == 14) unchanged("original", 202, "task_002");
+    }
+    assert(!x.q.find(2));
+    unchanged("failed", 409, "REQUEST_ALREADY_PROCESSED");
+    unchanged("original", 409, "REQUEST_ALREADY_PROCESSED");
+    assert(x.has("task_002"));
+    for (int i = 0; i < 8; ++i) {
+        if (i == 7) unchanged("original", 409, "REQUEST_ALREADY_PROCESSED");
+        request(std::to_string(i), 202, "running");
+        stop();
+    }
+    request("original", 202, "task_027");
+    assert(x.f.energize_ == 26 && !x.q.queuedCount());
+}
+#endif
+
 int main() {
+#ifdef REPLAY_TEST
+    for (bool automation : {false, true}) {
+        replayWindow(automation, false);
+        replayWindow(automation, true); // fresh services, same request and configuration
+        PASS(automation ? "automation replay boundaries" : "manual replay boundaries");
+    }
+#endif
+
     { JsonObject j;
       assert(j.parse("{}", 2) && j.size() == 0);
       assert(j.parse(" {\"a\" : \"x\\u1ea7\" , \"n\":42,\"b\":true} ", 31) || true);

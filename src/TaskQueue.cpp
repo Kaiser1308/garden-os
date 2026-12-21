@@ -78,7 +78,13 @@ Status TaskManager::enqueue(const char* zoneId, uint32_t seconds, TaskSource sou
         const Status b = budget_->check(zoneId, seconds, z->dailyLimitSec, *clock_);
         if (b != Status::Ok) return b;
     }
-    if (count_ >= kQueueCap) return Status::QueueFull;
+    size_t capacity = kQueueCap;
+#if defined(REPLAY_TEST) && !defined(ARDUINO)
+    // Host fixture can reduce available slots to zero without synthetic zones.
+    extern bool noQueueSlots();
+    if (noQueueSlots()) capacity = 0;
+#endif
+    if (count_ >= capacity) return Status::QueueFull;
     if (nextId_ >= 999999u || nextSeq_ == UINT32_MAX) return Status::IdExhausted;
     Task& t = queue_[count_++];
     memset(&t, 0, sizeof t);
