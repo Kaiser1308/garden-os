@@ -239,6 +239,12 @@ PASS millis() wrap does not move the clock
 PASS setting the time is verified and counts only after accept()
 11 passed
 
+2a52e61 LED-only verification
+ESP32 esp32dev PASS and esp32dev_240_diag PASS (pio run, RAM 79032 B, flash 1066608 B).
+Velxio PASS 15/15, esp32dev 160 MHz, firmware SHA256 5b141975276766a325e79ea53977df859671baa39ab4e82fa5c19d7c7ab140d6.
+LED bench BLOCKED. No upload or physical checks authorized.
+Hydraulic BLOCKED. No physical testing authorized.
+
 Historical measurements before API milestone
 Other results (separate lines, see docs/ROADMAP.md):
 Storage performance verification on working tree based on aab1dc1:
