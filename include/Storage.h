@@ -73,17 +73,31 @@ private:
     RedundantRecord rec_;
 };
 
+template <> inline LoadResult DurableObject<ConfigState>::load(ConfigState& c) {
+    static_assert(sizeof(ConfigState) <= kMaxRecordPayload, "config exceeds NVS record");
+    // Old snapshots are the exact prefix ending after revision. Never accept
+    // an intermediate length. Migration is deferred until a successful edit.
+    ConfigState candidate{};
+    size_t len = 0;
+    LoadResult r = rec_.load(reinterpret_cast<uint8_t*>(&candidate), sizeof candidate, len);
+    if (r == LoadResult::Ok) {
+        if (len == offsetof(ConfigState, deviceName) || len == sizeof candidate) c = candidate;
+        else r = LoadResult::Corrupt;
+    }
+    return r;
+}
+
 // Adapters to the interfaces the rest of the firmware already uses.
 class DurableConfigStorage : public ConfigStorage {
 public:
     explicit DurableConfigStorage(BlobStore& s) : obj_(s, "cfg", 0x47434647u) {}
-    bool save(const ConfigState& c) override { return !blocked_ && obj_.save(reinterpret_cast<const uint8_t*>(&c), sizeof c); }
+    bool save(const ConfigState& c) override { return !blocked_ && obj_.save(c); }
     // Corrupt => caller must keep outputs locked and require explicit recovery (never auto-format). Saves are refused until a
     // load succeeds: the config in RAM is then empty and would replace the real one.
-    LoadResult load(ConfigState& c);
+    LoadResult load(ConfigState& c) { const LoadResult r = obj_.load(c); blocked_ = r == LoadResult::Corrupt; return r; }
 private:
     bool blocked_ = false;
-    RedundantRecord obj_;
+    DurableObject<ConfigState> obj_;
 };
 class DurableScheduleStorage : public ScheduleStorage {
 public:
