@@ -3,6 +3,7 @@ version: 1
 author: 'Garden OS'
 steps:
   - wait-serial: 'GARDEN_OS_BOOT state=LOCKED outputs=OFF'
+  - wait-serial: 'WDT idle0=0 loop=0 armed=1'
   - expect-pin:
       part-id: esp
       name: '25'

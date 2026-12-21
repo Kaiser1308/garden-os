@@ -12,7 +12,7 @@ namespace garden {
 constexpr uint8_t  kPasswordHashVersion = 1;            // PBKDF2-HMAC-SHA256, 16-byte salt, 32-byte output
 constexpr uint32_t kPbkdf2IterationsV1 = 10000;         // PROVISIONAL: must be benchmarked on real ESP32 hardware (Issue #5)
 constexpr uint32_t kPbkdf2MinIterations = 1000;
-constexpr uint32_t kPbkdf2MaxIterations = 200000;       // bounds a single worker job well below the 5 s task watchdog
+constexpr uint32_t kPbkdf2MaxIterations = 200000;       // caps work, not elapsed time. The TWDT watches IDLE0 and loopTask.
 
 // ---- PBKDF2 backend (mbedTLS on ESP32, OpenSSL in host tests)
 class Pbkdf2Backend {

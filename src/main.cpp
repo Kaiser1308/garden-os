@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include <driver/gpio.h>
 #include <string.h>
-#include <esp_task_wdt.h>
+#include "EspTaskWatchdog.h"
 #include "IrrigationEngine.h"
 #include "NvsBlobStore.h"
 #include "Storage.h"
@@ -62,7 +62,7 @@ public:
 private:
     bool reported_ = false, armed_ = false;
 };
-constexpr uint32_t kWatchdogSeconds = 5;
+
 NvsBlobStore nvs;
 DurableIdAllocator ids(nvs);
 DurableConfigStorage cfgStore(nvs);
@@ -352,18 +352,12 @@ void setup() {
     Serial.setTxBufferSize(512); // enough headroom for boot diagnostics so say() stays non-blocking without dropping WDT line
     Serial.begin(115200);
     say("GARDEN_OS_BOOT state=LOCKED outputs=OFF"); // simulation scenarios key on this line
-    const esp_task_wdt_config_t wcfg = {kWatchdogSeconds * 1000u, 0, true}; // timeout_ms, idle_core_mask, panic -> reset -> boots LOCKED
-    const esp_err_t initRc = esp_task_wdt_init(&wcfg);
-    esp_err_t reconfRc = ESP_OK;
-    if (initRc == ESP_ERR_INVALID_STATE) reconfRc = esp_task_wdt_reconfigure(&wcfg); // Arduino core may have armed it already
-    const esp_err_t addRc = esp_task_wdt_add(nullptr);
-    const bool subscribed = esp_task_wdt_status(nullptr) == ESP_OK;
-    // The Arduino core may already have subscribed loopTask to the TWDT; esp_task_wdt_add() then returns ESP_ERR_INVALID_ARG
-    // while status() is ESP_OK. That is a healthy, protected task, so accept it; any other add failure is not armed.
-    const bool initOk = initRc == ESP_OK || (initRc == ESP_ERR_INVALID_STATE && reconfRc == ESP_OK);
-    const bool wdtArmed = initOk && subscribed && (addRc == ESP_OK || addRc == ESP_ERR_INVALID_ARG);
-    watchdog.setArmed(wdtArmed); // known before safety.begin(): an unarmed watchdog faults the supervisor (locked, outputs OFF)
-    { char m[96]; snprintf(m, sizeof m, "WDT init=%d reconf=%d add=%d subscribed=%d armed=%d", static_cast<int>(initRc), static_cast<int>(reconfRc), static_cast<int>(addRc), subscribed ? 1 : 0, wdtArmed ? 1 : 0); say(m); }
+    const auto registration = registerLoopWatchdog();
+    watchdog.setArmed(registration.armed()); // safety.begin faults closed if either subscription is missing
+    char diagnostic[64];
+    snprintf(diagnostic, sizeof diagnostic, "WDT idle0=%d loop=%d armed=%d",
+             registration.idle, registration.loop, registration.armed());
+    say(diagnostic);
     bootStack();
     const bool lockOk = fwLock.begin(); // static mutex while still single-threaded, before worker/network tasks start
     if (!lockOk) { safety.raiseFault(FaultReason::BootCheck, millis()); say("BOOT_FAULT lock"); }
