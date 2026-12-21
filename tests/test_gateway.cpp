@@ -195,46 +195,104 @@ static void overlappingStops() {
     PASS("overlapping software stops cannot clear each other or bypass physical rearm");
 }
 
+static void sendUsb(SerialInbox& inbox, const std::string& bytes) {
+    for (char c : bytes) inbox.feed(c);
+}
+
 static void staleRecovery() {
-    bool failed=false;
-    for(bool physical:{false,true}){
-        clockMs=1000;
-        Env x([] {return clockMs;});
-        assert(provisionUser(x.auth,x.hh,x.lk,"user","correct-horse",Role::Operator)==Status::Ok);
+    for (bool physical : {false, true}) {
+        clockMs = 1000;
+        Env x([] { return clockMs; });
+        assert(provisionUser(x.auth, x.hh, x.lk, "user", "correct-horse", Role::Operator) == Status::Ok);
         char token[33]; Role role;
-        assert(x.auth.login("user","correct-horse",clockMs,token,role)==Status::Ok);
+        assert(x.auth.login("user", "correct-horse", clockMs, token, role) == Status::Ok);
         queuePair(x);
         SerialInbox inbox(x.cutoff);
-        for(char c:std::string(physical?"status\nrearm\nunlock\na 1\n":"unlock\na 1\n")) inbox.feed(c);
-        if(physical){
-            x.pin.high=false; x.cutoff.monitor(); x.sup.poll(clockMs);
-            SerialInbox::Message status; assert(inbox.take(status));
-            x.pin.high=true; x.sup.enforceStop(++clockMs);
-            clockMs+=51;
-        }else{
-            ApiResponse r; assert(x.call("POST","/api/v1/system/stop","{}",token,r)==200);
-        }
-        assert(x.f.allInactive() && x.e.state()==State::Locked);
         SerialInbox::Message msg;
-        for(int i=0;i<4;++i){
-            x.sup.poll(++clockMs);
-            if(!inbox.take(msg)) break;
-            if(!strcmp(msg.text,"rearm")) x.sup.rearm(clockMs);
-            if(!strcmp(msg.text,"unlock")) x.sup.unlock(clockMs);
-            if(!strcmp(msg.text,"a 1") && !x.sup.stopActive() && x.e.state()!=State::Locked){
-                uint32_t id; x.q.enqueue(x.m.zoneAt(0)->id,1,TaskSource::Manual,clockMs,id);
-            }
-            x.q.tick(clockMs); x.sup.enforceStop(clockMs); x.q.tick(clockMs);
+        sendUsb(inbox, physical ? "status\nrearm\nunlock\na 1\n" : "unlock\na 1\n");
+        if (physical) {
+            x.pin.high = false;
+            x.cutoff.monitor();
+            x.sup.poll(clockMs);
+            assert(inbox.take(msg) && !strcmp(msg.text, "status"));
+            x.pin.high = true;
+            x.sup.enforceStop(++clockMs);
+            clockMs += kStopReleaseMs + 1;
+        } else {
+            ApiResponse r;
+            assert(x.call("POST", "/api/v1/system/stop", "{}", token, r) == 200);
         }
-        printf("%s STOP, no new input: edges=%d on=%d\n",physical?"GPIO":"HTTP",x.f.edges,x.f.on[0]);
-        failed |= x.f.edges != 1 || !x.f.allInactive() || x.q.queuedCount() || x.e.state() != State::Locked;
+        // Drain one line per loop, including the poll that completes debounce.
+        for (int i = 0; i < (physical ? 3 : 2); ++i) {
+            x.sup.poll(++clockMs);
+            assert(inbox.take(msg) && msg.stale && !msg.text[0]);
+            x.q.tick(clockMs);
+            assert(!x.q.running() && !x.q.queuedCount() && x.e.state() == State::Locked);
+            assert(x.f.edges == 1 && x.f.allInactive());
+        }
+        assert(!inbox.take(msg));
+        assert(x.sup.stopLatched() == physical);
+        sendUsb(inbox, "rearm\nunlock\na 1\n");
+        assert(inbox.take(msg) && inbox.current(msg) && !strcmp(msg.text, "rearm"));
+        assert(x.sup.rearm(clockMs) == Status::Ok);
+        assert(inbox.take(msg) && inbox.current(msg) && !strcmp(msg.text, "unlock"));
+        assert(x.sup.unlock(clockMs) == Status::Ok && x.f.edges == 1);
+        assert(inbox.take(msg) && inbox.current(msg) && !strcmp(msg.text, "a 1"));
+        uint32_t id;
+        assert(x.q.enqueue(x.m.zoneAt(0)->id, 1, TaskSource::Manual, clockMs, id) == Status::Ok);
+        assert(x.f.edges == 2 && x.f.on[0]);
+        PASS(physical ? "GPIO STOP invalidates USB recovery through release" :
+                        "operator STOP invalidates USB recovery until fresh input");
     }
-    assert(!failed);
-    PASS("HTTP and GPIO STOP invalidate buffered USB recovery without any rising edge");
+}
+
+static void usbBoundaries() {
+    clockMs = 100;
+    Env x;
+    SerialInbox inbox(x.cutoff);
+    SerialInbox::Message taken, msg;
+    sendUsb(inbox, "unlock\nrea");
+    assert(inbox.take(taken));
+    ApiResponse r;
+    assert(x.call("POST", "/api/v1/system/stop", "{}", nullptr, r) == 401);
+    assert(inbox.current(taken));
+    const auto beforeRead = x.cutoff.commandGeneration();
+    x.cutoff.hold();
+    assert(!inbox.current(taken));
+    sendUsb(inbox, "rm\nunlock\n");
+    x.cutoff.release();
+    inbox.feed('a', beforeRead); // preempted between Serial.read and feed
+    sendUsb(inbox, " 1\n");
+    for (int i = 0; i < 3; ++i) assert(inbox.take(msg) && msg.stale);
+    assert(!inbox.current(taken));
+
+    sendUsb(inbox, "rearm\n");
+    assert(inbox.take(taken) && inbox.current(taken));
+    x.pin.high = false;
+    x.cutoff.monitor();
+    x.pin.high = true;
+    x.sup.enforceStop(++clockMs);
+    x.sup.enforceStop(++clockMs);
+    clockMs += kStopReleaseMs - 1;
+    x.sup.enforceStop(clockMs);
+    sendUsb(inbox, "rearm\nunl");
+    x.sup.enforceStop(++clockMs);
+    sendUsb(inbox, "ock\nrearm\n");
+    assert(!inbox.current(taken));
+    assert(inbox.take(msg) && msg.stale);
+    assert(inbox.take(msg) && msg.stale);
+    assert(inbox.take(msg) && inbox.current(msg) && !strcmp(msg.text, "rearm"));
+    assert(x.sup.rearm(clockMs) == Status::Ok && !x.f.edges);
+    sendUsb(inbox, "unlock\nstop\n");
+    assert(inbox.take(msg) && msg.stop);
+    x.cutoff.release();
+    assert(!inbox.take(msg) && x.f.allInactive());
+    PASS("STOP fences partial, dequeued and in-flight bytes including release at 49/50 ms");
 }
 
 int main() {
     staleRecovery();
+    usbBoundaries();
     overlappingStops();
     stalledWrite(false);
     stalledWrite(true);

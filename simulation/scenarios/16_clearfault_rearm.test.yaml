@@ -7,6 +7,9 @@ steps:
   - wait-serial: 'BENCH on'
   - write-serial: "rearm\n"
   - wait-serial: 'OK rearmed'
+  # Split a recovery command across the complete physical STOP cycle.
+  - write-serial: "rea"
+  - delay: 300ms
   - set-pin:
       part-id: esp
       name: '34'
@@ -17,6 +20,8 @@ steps:
       name: '34'
       value: 1
   - delay: 500ms
+  - write-serial: "rm\n"
+  - wait-serial: 'STOP_ACTIVE stale'
   - write-serial: "unlock\n"
   - wait-serial: 'STOP_ACTIVE'
   - write-serial: "clearfault\n"

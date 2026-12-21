@@ -12,11 +12,22 @@ public:
     StopCutoff(Output& pins, StopSampler& input, uint32_t (*now)() = nullptr)
         : pins_(pins), input_(input), now_(now) {}
 
+    uint64_t commandGeneration() const override {
+        std::lock_guard<Mutex> guard(mutex_);
+        return holds_ || physicalBlocked_ ? 0 : generation_;
+    }
+    void released() override {
+        std::lock_guard<Mutex> guard(mutex_);
+        // The monitor may have caught another LOW since the HIGH sample.
+        if (!pending_) physicalBlocked_ = false;
+    }
+
     // One hold per in-flight STOP. Neither engine cleanup nor physical
     // debounce may clear another producer's inhibit.
     void hold() override {
         std::lock_guard<Mutex> guard(mutex_);
         ++holds_;
+        ++generation_;
         off();
     }
     void release() override {
@@ -65,7 +76,8 @@ private:
     void sample() {
         if (duration_ && now_ && now_() - start_ >= duration_) off();
         if (!input_.healthy()) {
-            pending_ = true;
+            if (!physicalBlocked_) ++generation_;
+            physicalBlocked_ = pending_ = true;
             off();
         }
     }
@@ -74,6 +86,7 @@ private:
     StopSampler& input_;
     uint32_t (*now_)();
     uint32_t start_ = 0, duration_ = 0, holds_ = 0;
-    bool pending_ = false;
+    uint64_t generation_ = 1;
+    bool pending_ = false, physicalBlocked_ = false;
 };
 }

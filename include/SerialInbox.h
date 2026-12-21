@@ -10,10 +10,15 @@ class SerialInbox {
 public:
     explicit SerialInbox(SoftwareCutoff& cutoff) : cutoff_(cutoff) {}
     struct Message {
+        uint64_t generation = 0;
         char text[160] = {};
-        bool stop = false, emergency = false, discarded = false;
+        bool stale = false, stop = false, emergency = false, discarded = false;
     };
-    void feed(char c) {
+    // Capture before Serial.read(): a preempted reader must not relabel a
+    // byte as new after STOP. Keep the first byte's stamp until the delimiter.
+    void feed(char c) { feed(c, cutoff_.commandGeneration()); }
+    void feed(char c, uint64_t generation) {
+        if (!used_ && !overflow_) lineGeneration_ = generation;
         if (c == '!') {
             trip(true);
             overflow_ = true;
@@ -26,6 +31,7 @@ public:
                 if (count_ == capacity) dropped_ = true;
                 else {
                     Message& m = queue_[(head_ + count_++) % capacity];
+                    m.generation = lineGeneration_;
                     m.discarded = overflow_;
                     if (!overflow_) memcpy(m.text, line_, used_ + 1);
                 }
@@ -37,6 +43,10 @@ public:
             if (c < 32 || c > 126 || used_ >= sizeof(line_) - 1) overflow_ = true;
             else line_[used_++] = c;
         }
+    }
+    bool current(const Message& m) const {
+        return !strcmp(m.text, "status") || !strcmp(m.text, "lock") ||
+            (m.generation && m.generation == cutoff_.commandGeneration());
     }
     bool take(Message& m) {
         std::lock_guard<std::mutex> guard(mutex_);
@@ -50,6 +60,10 @@ public:
             queue_[head_] = Message{};
             head_ = (head_ + 1) % capacity;
             --count_;
+            if (!m.discarded && !current(m)) {
+                memset(m.text, 0, sizeof m.text);
+                m.stale = true;
+            }
         } else if (dropped_) {
             m.discarded = true;
             dropped_ = false;
@@ -70,6 +84,7 @@ private:
     static constexpr size_t capacity = 4;
     Message queue_[capacity];
     size_t count_ = 0, head_ = 0, used_ = 0;
+    uint64_t lineGeneration_ = 0;
     char line_[160] = {};
     bool pending_ = false, emergency_ = false, overflow_ = false, dropped_ = false;
 };

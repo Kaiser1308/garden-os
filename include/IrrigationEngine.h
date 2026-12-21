@@ -5,6 +5,7 @@ enum class State { Idle, Running, Locked };
 enum class Result { Ok, InvalidZone, InvalidDuration, Busy, Locked };
 class SoftwareCutoff {
 public:
+    virtual uint64_t commandGeneration() const = 0; // zero inhibits USB controls
     virtual void hold() = 0;
     virtual void release() = 0;
 };

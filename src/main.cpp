@@ -101,8 +101,9 @@ SerialInbox inbox(output);
 void readSerial(void*) {
     for (;;) {
         for (unsigned i = 0; i < 32 && Serial.available(); ++i) {
+            const uint64_t generation = output.commandGeneration();
             int c = Serial.read();
-            if (c >= 0) inbox.feed(static_cast<char>(c));
+            if (c >= 0) inbox.feed(static_cast<char>(c), generation);
         }
         vTaskDelay(1);
     }
@@ -243,8 +244,12 @@ void bootStack() {
         static_cast<unsigned>(cfg.deviceCount()), static_cast<unsigned long>(cfg.revision()));
     say(msg);
 }
-void command(const char* cmd) {
+void command(const SerialInbox::Message& message) {
+    const char* cmd = message.text;
     safety.enforceStop(millis()); // physical STOP before any command: a command that ticks the queue must not dispatch a queued zone
+    // Revalidate after dequeue and physical sampling under the firmware lock.
+    // Later trips inhibit GPIO independently until STOP cleanup owns this lock.
+    if (message.stale || !inbox.current(message)) { say("STOP_ACTIVE stale"); return; }
     if (!strcmp(cmd,"lock")) { tasks.emergencyStop(millis()); say("OK locked"); return; }
     if (!strcmp(cmd,"unlock")) {
         const Status s = safety.unlock(millis());
@@ -361,7 +366,7 @@ void pollSerial() {
         output.release();
         say(m.emergency ? "LOCKED" : "OK stopped");
     } else if (m.discarded) say("Line discarded");
-    else command(m.text);
+    else command(m);
     memset(m.text, 0, sizeof m.text);
 }
 
