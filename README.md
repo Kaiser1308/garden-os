@@ -21,6 +21,7 @@ Bộ bàn giao dự án tưới cây tự động cho gia đình, cập nhật 2
 ### Ma trận kiểm thử (báo riêng từng dòng, PASS / FAIL / BLOCKED)
 | Loại | Lệnh | Kết quả (xem ngày/phiên bản từng dòng) | Ghi chú |
 |---|---|---|---|
+| #43 · STOP khi đăng nhập (21-12-2026) | `sh tests/run.sh`, `pio run`, `sh simulation/run.sh` | PASS host (27 ca gateway), hai bản build, Velxio 160 MHz 16/16 | Chưa đo trên phần cứng. Các dòng bên dưới là kết quả lịch sử. |
 | Host unit | `sh tests/run.sh` | **PASS 217 case / 13 suite** (11 engine, 26 config, 33 tasks, 21 budget, 26 safety, 22 storage, 14 persist, 23 api, 8 http, 9 crypto, 8 gateway, 5 stop, 11 clock); ASan+UBSan, -Werror | Con số 122 trong issue là cũ |
 | Build ESP32 | `pio run -e esp32dev` (160 MHz) & `pio run -e esp32dev_240_diag` | **PASS**; RAM 24.1% (78808 / 327680 B), Flash 81.4% (1066328 / 1310720 B); 0 cảnh báo `-Wall -Wextra` | Flash còn ít chỗ |
 | Mô phỏng, binary PlatformIO `esp32dev` (160 MHz, cùng artifact nạp board) | `VELXIO_CONTAINER=velxio-issue1 VELXIO_PORT=3081 sh simulation/run.sh` (ảnh ghim digest, loopback; exit 0/1/2 = PASS/FAIL/BLOCKED) | **PASS 15/15** (kịch bản 07 qua hai lần reboot; gồm STOP vật lý 12, 13 và RTC/giới hạn ngày 14, 15; container tự khởi động từ trạng thái dừng; mô phỏng, không phải đo phần cứng; chân UNKNOWN = FAIL) | Không mô phỏng Wi-Fi/HTTP |

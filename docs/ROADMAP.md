@@ -9,7 +9,7 @@ Bảng này thay thế trạng thái lịch sử bên dưới. Chưa nghiệm th
 | #1 | test_safety, test_watchdog, ca 12–13 và 16 kiểm STOP, rearm, giữ IDLE0 | Đo GPIO34 khi bận flash, thử bộ cắt độc lập |
 | #2 | test_budget, test_clock, ca 14–15 kiểm giờ lùi và hạn mức chung | Chốt NTP, thử DS3231 mất nguồn, xác định hạn mức thực |
 | #5 | test_crypto, test_gateway, ca 10–11 kiểm cấp Admin và dọn job muộn | Login QEMU FAIL, thử entropy và phục hồi trên board |
-| #6 | socket_api.py và test_gateway kiểm client chậm, reconnect, STOP có phiên khi chờ login | Đo Wi-Fi, heap, stack và độ trễ khi tranh khóa |
+| #6 | socket_api.py và test_gateway kiểm client chậm, reconnect, STOP có phiên khi chờ login, kể cả lúc millis() quay về 0 | Đo Wi-Fi, heap, stack và độ trễ khi tranh khóa |
 | #7 | config_socket.py và test_api kiểm quyền, revision, tên máy, CRUD lịch | Chốt cài đặt ghi được, kiểm LAN |
 | #8 | journal_host.py kiểm SQLite tùy chọn trên host | Log ESP32 còn ở RAM, cần cursor bền, đo hao mòn |
 | #9 | ui.test.mjs kiểm điện thoại, mất mạng, phản hồi cũ sau STOP | Kiểm khả năng tiếp cận và tải trang từ board |
@@ -24,6 +24,8 @@ Bảng này thay thế trạng thái lịch sử bên dưới. Chưa nghiệm th
 | #20 | test_crypto kiểm tranh chấp worker và kết quả muộn | Đo tải đa lõi trên board |
 | #21 | test_nvs và test_storage kiểm lỗi đọc, chặn tự xóa và ảnh sai CRC | Chốt quy trình phục hồi thủ công |
 | #22 | test_persist kiểm dự phòng bộ đếm và từ chối khi mất lịch sử | Thử mất điện khi cấp ID |
+
+**P0 #43 · STOP khi đăng nhập.** Trên 74513134, đăng nhập lấy mốc 1000 ms rồi STOP cập nhật phiên ở 1001 ms. Phép trừ unsigned xóa nhầm phiên, trả 401 và cho B bật sau A. Cả loginComplete và check nay đọc millis() trong khóa phiên. STOP nhả khóa phiên trước khi chờ khóa firmware. Hai ca stopDuringLogin trong tests/test_gateway.cpp kiểm mốc trên và UINT32_MAX → 0, yêu cầu OFF, hủy hàng đợi và khóa trước khi nhả bộ cắt, đồng thời kiểm hết hạn thật. Ca Velxio 10 kiểm chân B khi băm và STOP qua serial. Tranh chấp phiên HTTP chỉ được tái hiện trên host.
 
 **Nâng và hạ phiên bản.** Trước #38, hỏng CRC có thể làm sống lại lịch đã xóa hoặc vùng đã tắt. Giữ cả sched.mark và dấu xác nhận cfg.head, sched.head của ảnh v2. Đọc v1 nguyên vẹn và chuyển khi ghi. Firmware cũ có thể bỏ qua dấu mới, chọn dữ liệu cũ hoặc từ chối đọc. Không hạ cấp trực tiếp. Giữ ảnh NVS để đối chiếu cấu hình, lịch, ID, tài khoản và ngân sách trước khi phục hồi ở trạng thái khóa. Không tự xóa kho.
 

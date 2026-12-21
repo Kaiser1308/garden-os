@@ -31,3 +31,7 @@ steps:
   - wait-serial: 'CRYPTO_BENCH iterations=20000'
   - write-serial: "status\n"
   - wait-serial: 'zone=-'
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 0

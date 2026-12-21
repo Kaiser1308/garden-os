@@ -157,6 +157,52 @@ static void stalledWrite(bool usb) {
          "deadline during flash across rollover, stale start rejected, next valid dispatch permitted");
 }
 
+static void stopDuringLogin(uint32_t sampled) {
+    clockMs = sampled;
+    Env x([] { return clockMs; });
+    assert(provisionUser(x.auth, x.hh, x.lk, "user", "correct-horse", Role::Operator) == Status::Ok);
+    char token[33], second[33]; Role role;
+    assert(x.auth.login("user", "correct-horse", sampled, token, role) == Status::Ok);
+    queuePair(x);
+    uint8_t salt[16], hash[32]; uint32_t iterations;
+    assert(x.auth.loginPrepare("user", sampled, salt, iterations) == Status::Ok);
+    assert(x.hh.hash(salt, iterations, "correct-horse", hash) == CryptoResult::Ok);
+    // Login owns the firmware lock and sampled time before STOP touched the session.
+    ++clockMs;
+    bool completed = false;
+    x.lk.beforeLock = [&] {
+        assert(x.f.allInactive() && x.q.running() && x.q.queuedCount() == 1);
+        assert(x.auth.loginComplete("user", hash, sampled, second, role) == Status::Ok);
+        completed = true;
+    };
+    struct CheckedCutoff : SoftwareCutoff {
+        Env& env;
+        bool released = false;
+        explicit CheckedCutoff(Env& x) : env(x) {}
+        uint64_t commandGeneration() const override { return env.cutoff.commandGeneration(); }
+        void hold() override { env.cutoff.hold(); }
+        void release() override {
+            assert(env.lk.depth == 1 && env.f.allInactive() && env.e.state() == State::Locked);
+            assert(!env.q.running() && !env.q.queuedCount());
+            env.cutoff.release();
+            released = true;
+        }
+    } cutoff(x);
+    ApiGateway gateway(x.api, x.auth, x.hh, x.lk, &cutoff, [] { return clockMs; });
+    ApiRequest req{"POST", "/api/v1/system/stop", nullptr, "{}", 2, token};
+    ApiResponse r;
+    gateway.handle(req, clockMs, r);
+    assert(r.status == 200 && completed && cutoff.released);
+    assert(x.e.state() == State::Locked && !x.q.running() && !x.q.queuedCount());
+    clockMs += 1100;
+    x.q.tick(clockMs);
+    assert(x.f.allInactive() && x.f.edges == 1);
+    assert(x.auth.check(second, sampled) == Role::Operator);
+    clockMs += kSessionIdleMs;
+    assert(x.auth.check(second, sampled) == Role::None);
+    PASS(sampled == UINT32_MAX ? "STOP during login across rollover" : "STOP during login with stale sample");
+}
+
 static void httpStop() {
     Env x([] { return clockMs; });
     clockMs = 1000;
@@ -376,6 +422,8 @@ static void usbBoundaries() {
 
 #include "provision_cases.h"
 int main() {
+    stopDuringLogin(1000);
+    stopDuringLogin(UINT32_MAX);
     { // A second HTTP exchange reaches the gateway while login is waiting on crypto.
       clockMs = 1000;
       Env x;

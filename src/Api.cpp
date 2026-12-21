@@ -125,6 +125,8 @@ Status AuthService::loginComplete(const char* name, const uint8_t (&h)[32], uint
     }
     fails_ = 0;
     std::lock_guard<std::mutex> guard(sessionMutex_);
+    // STOP can refresh lastMs outside the firmware lock. Sample under the same mutex.
+    if (sessionClock_) now = sessionClock_();
     Session* slot = nullptr;
     for (size_t i = 0; i < kMaxSessions; ++i) {
         Session& s = sessions_[i];
@@ -172,6 +174,7 @@ void AuthService::logout(const char* token) {
 Role AuthService::check(const char* token, uint32_t now) {
     if (!token || strlen(token) != 32) return Role::None;
     std::lock_guard<std::mutex> guard(sessionMutex_);
+    if (sessionClock_) now = sessionClock_();
     Role found = Role::None;
     for (size_t i = 0; i < kMaxSessions; ++i) {
         Session& s = sessions_[i];

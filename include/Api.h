@@ -54,6 +54,8 @@ struct LoginPre { Status st; uint8_t hash[32]; };
 class AuthService {
 public:
     AuthService(PasswordHasher& h, RandomSource& r, uint32_t iterations = 10000) : hasher_(h), rng_(r), iterations_(iterations) {}
+    // Configure once before serving requests. Clock must never acquire the firmware lock.
+    void setSessionClock(uint32_t (*clock)()) { sessionClock_ = clock; }
     // Provisioning (not exposed through the API in M6a). Name 1..15 of [A-Za-z0-9_.-], password 8..64 printable.
     Status addUser(const char* name, const char* password, Role role);
     // Two-phase variants: the expensive hash happens between the phases, outside any lock / off the loop task.
@@ -80,6 +82,7 @@ private:
     struct Session { bool used; char token[33]; Role role; uint32_t lastMs; };
     PasswordHasher& hasher_; RandomSource& rng_; uint32_t iterations_;
     User users_[kAuthCapacity]; size_t userCount_ = 0;
+    uint32_t (*sessionClock_)() = nullptr;
     std::mutex sessionMutex_;
     Session sessions_[kMaxSessions] = {};
     uint8_t fails_ = 0; uint32_t lockedAt_ = 0; bool locked_ = false;
