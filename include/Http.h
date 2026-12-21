@@ -49,11 +49,15 @@ size_t httpFormat(int status, const char* body, size_t bodyLen, char* out, size_
 // Error response for transport-level failures (same JSON envelope as the API, Vietnamese message).
 size_t httpFormatError(int status, char* out, size_t cap);
 
+enum class HttpDispatch { Inline, DeferLogin, StopOnly };
+
 class HttpExchange {
 public:
     explicit HttpExchange(ApiHandler& api) : api_(api) {}
     void begin(uint32_t now);                                  // new connection
-    bool feed(const uint8_t* d, size_t n, uint32_t now);       // true when a response is ready
+    bool feed(const uint8_t* d, size_t n, uint32_t now, HttpDispatch mode = HttpDispatch::Inline);
+    bool pendingLogin() const { return pendingLogin_; }
+    void dispatchLogin(uint32_t now); // worker owns this exchange until it sends the response
     bool poll(uint32_t now);                                   // timeouts
     bool ready() const { return ready_; }
     // The web page (flash, not copied) answers GET / without login; every command it sends still needs a session.
@@ -64,7 +68,7 @@ public:
     size_t tailLen() const { return tailLen_; }
 private:
     ApiHandler& api_; HttpRequestParser parser_;
-    ApiResponse apiResp_; size_t outLen_ = 0; bool ready_ = false;
+    ApiResponse apiResp_; size_t outLen_ = 0; bool ready_ = false, pendingLogin_ = false;
     const char* page_ = nullptr; size_t pageLen_ = 0, tailLen_ = 0;
     void finish(uint32_t now);
 };

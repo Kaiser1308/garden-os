@@ -28,10 +28,29 @@ bool pbkdf2SelfTest(Pbkdf2Backend& b) {
     return true;
 }
 
+namespace {
+// Keep the clearing call even when the buffer will be overwritten on reuse.
+void wipe(void* data, size_t size) {
+    static void* (*const volatile clear)(void*, int, size_t) = memset;
+    clear(data, 0, size);
+}
+}
+
+void HashJob::finishOrExpire() {
+    if (finishedOrExpired.exchange(true, std::memory_order_acq_rel)) {
+        wipe(out, sizeof out);
+        result = CryptoResult::Failed;
+    }
+}
+
 void WorkerSlot::run() {
     if (state_ != Ready) return;
     HashJob* j = job_;
-    if (j) j->result = inner_->hash(j->salt, j->iterations, j->password, j->out); else fn_(ctx_);
+    if (j) {
+        j->result = inner_->hash(j->salt, j->iterations, j->password, j->out);
+        wipe(j->password, sizeof j->password);
+        j->finishOrExpire();
+    } else fn_(ctx_);
     state_ = Idle;                 // free before done: whoever waits for done can submit again at once
     if (j) j->done.store(true, std::memory_order_release);
 }
@@ -46,7 +65,10 @@ CryptoResult IsolatedHasher::hash(const uint8_t salt[16], uint32_t iterations, c
     memcpy(job_.salt, salt, 16); job_.iterations = iterations; memcpy(job_.password, password, n);
     inFlight_ = true;
     if (!runner_.start(job_, inner_)) { inFlight_ = false; job_.reset(); return CryptoResult::Busy; }
-    if (!runner_.waitDone(job_, timeoutMs_)) return CryptoResult::Failed;   // stays inFlight_; result (if it ever arrives) is discarded
+    if (!runner_.waitDone(job_, timeoutMs_)) {
+        job_.finishOrExpire(); // retain ownership until done, even if completion raced the timeout
+        return CryptoResult::Failed;
+    }
     const CryptoResult r = job_.result;
     if (r == CryptoResult::Ok) memcpy(out, job_.out, 32);
     job_.reset(); inFlight_ = false;           // wipe the password copy

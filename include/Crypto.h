@@ -37,7 +37,11 @@ bool pbkdf2SelfTest(Pbkdf2Backend& b);
 struct HashJob {
     uint8_t salt[16]; uint32_t iterations; char password[kPasswordMax + 1];
     uint8_t out[32]; CryptoResult result; std::atomic<bool> done{false};
+    // Completion and timeout each signal once. The second owns the discarded output.
+    std::atomic<bool> finishedOrExpired{false};
+    void finishOrExpire();
     void reset() {
+        finishedOrExpired.store(false, std::memory_order_relaxed);
         memset(salt, 0, sizeof salt); iterations = 0;
         memset(password, 0, sizeof password); memset(out, 0, sizeof out);
         result = CryptoResult::Failed; done.store(false, std::memory_order_relaxed);

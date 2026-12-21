@@ -250,3 +250,11 @@ Earlier verification (6146c46 unless dated otherwise):
 - On-device bare-board serial smoke test (authorized by owner, 2026-12-20, commit 6146c46, env esp32dev LED-only on /dev/ttyUSB0, ESP32-D0WD-V3 rev v3.1, 4 MB Flash, 160 MHz): PASS — boot LOCKED outputs=OFF, WDT init=259 reconf=0 add=0 subscribed=1 armed=1 (no task-not-found error), GPIO34 fail-closed stop=1 latched=1, STACK_FREE_MIN 12688, time valid=0 state=no_device, CRYPTO selftest=PASS rng_source=READY rng=OK health=OK, cryptobench 10000 = 1616 ms, NVS CONFIG zones=2 devices=2 rev=5 persisted across reboot. Bare DevKit only: no external LEDs, STOP switch, DS3231, Wi-Fi/HTTP, relays or valves tested.
 - LED bench (wired LEDs + STOP switch + latency) / hydraulic: not performed
 - Web page in Chromium against the firmware core on a PC (simulation/web/ui.test.mjs, 2026-12-04): 7/7 PASS (not re-run in this audit; web/index.html unchanged; simulation/web/server.cpp compiled cleanly with -Wall -Wextra -Werror). Not served from a board.
+
+2026-12-21 · #5/#6 based on b17907f
+Host PASS 218 cases, 13 suites including 9 gateway tests (sh tests/run.sh).
+Runner PASS 35/35 (node --test simulation/test/runner.test.mjs simulation/test/mcp-circuit.test.mjs).
+ESP32 PASS both profiles (pio run), static RAM 91496 B, flash 1067676 B.
+Simulation PASS 15/15 (VELXIO_CONTAINER=garden56base VELXIO_PORT=3378 sh simulation/run.sh), 160 MHz, flash image SHA-256 5871dfaa55eb34f54c2328aba352be753a3e6865f08b5e75ff56fe78b57e8f24.
+LED bench BLOCKED. No hardware authorization.
+Hydraulics BLOCKED. No deployment.

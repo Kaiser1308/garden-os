@@ -1,3 +1,7 @@
+#include <future>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <functional>
 #include "Gateway.h"
 #include "Provision.h"
 #include "Http.h"
@@ -22,8 +26,8 @@ struct Rng : RandomSource { uint32_t x = 99; bool fill(uint8_t* o, size_t n) ove
 
 // Lock that records ownership: the hasher asserts it is NOT held (the whole point of the two-phase design).
 struct TLock : Lockable { int depth = 0, locks = 0, maxDepth = 0; void lock() override { assert(depth == 0); ++depth; ++locks; maxDepth = depth; } void unlock() override { assert(depth == 1); --depth; } };
-struct Hash : PasswordHasher { TLock* l = nullptr; CryptoResult mode = CryptoResult::Ok; int calls = 0;
-    CryptoResult hash(const uint8_t salt[16], uint32_t it, const char* pw, uint8_t out[32]) override { ++calls; assert(!l || l->depth == 0); if (mode != CryptoResult::Ok) return mode;
+struct Hash : PasswordHasher { std::function<void()> duringHash; TLock* l = nullptr; CryptoResult mode = CryptoResult::Ok; int calls = 0;
+    CryptoResult hash(const uint8_t salt[16], uint32_t it, const char* pw, uint8_t out[32]) override { ++calls; assert(!l || l->depth == 0); if (duringHash) duringHash(); if (mode != CryptoResult::Ok) return mode;
         uint32_t h = 2166136261u ^ it; for (int i = 0; i < 16; ++i) h = (h ^ salt[i]) * 16777619u; for (const char* p = pw; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
         for (int i = 0; i < 32; ++i) { h = h * 1664525u + 1013904223u; out[i] = (uint8_t)(h >> 24); } return CryptoResult::Ok; } };
 
@@ -38,6 +42,56 @@ struct Env {
 static std::string loginBody(const char* u, const char* p) { return std::string("{\"username\":\"") + u + "\",\"password\":\"" + p + "\"}"; }
 
 int main() {
+    { // A second HTTP exchange reaches the gateway while login is waiting on crypto.
+      Env x;
+      assert(provisionUser(x.auth, x.hh, x.lk, "user", "correct-horse", Role::Operator) == Status::Ok);
+      char token[33]; Role role;
+      assert(x.auth.login("user", "correct-horse", 1000, token, role) == Status::Ok);
+      assert(x.sup.unlock(1000) == Status::Ok);
+      assert(x.e.start(0, 30, 1000) == Result::Ok && x.f.on[0]);
+      x.hh.mode = CryptoResult::Failed;
+      std::promise<void> pending, resume;
+      x.hh.duringHash = [&] {
+          pending.set_value();
+          resume.get_future().wait();
+      };
+      const std::string body = loginBody("user", "correct-horse");
+      const std::string login = "POST /api/v1/auth/login HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: "
+                              + std::to_string(body.size()) + "\r\n\r\n" + body;
+      x.ex.begin(1000);
+      assert(!x.ex.feed(reinterpret_cast<const uint8_t*>(login.data()), login.size(), 1000, HttpDispatch::DeferLogin));
+      assert(x.ex.pendingLogin());
+      auto worker = std::async(std::launch::async, [&] { x.ex.dispatchLogin(1000); });
+      assert(pending.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+      HttpExchange foreground(x.gw);
+      auto request = [&](const std::string& raw, const char* expected) {
+          int fd[2];
+          assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
+          assert(send(fd[0], raw.data(), raw.size(), 0) == static_cast<ssize_t>(raw.size()));
+          foreground.begin(1100);
+          for (size_t i = 0; i < raw.size();) {
+              uint8_t bytes[17];
+              ssize_t n = recv(fd[1], bytes, sizeof bytes, 0);
+              assert(n > 0);
+              i += n;
+              foreground.feed(bytes, n, 1100, HttpDispatch::StopOnly);
+          }
+          assert(foreground.ready() && !strncmp(foreground.response(), expected, 12));
+          close(fd[0]);
+          close(fd[1]);
+      };
+      request(login, "HTTP/1.1 503");
+      const std::string stop = "POST /api/v1/system/stop HTTP/1.1\r\n";
+      const std::string content = "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
+      request(stop + content, "HTTP/1.1 401");
+      assert(x.f.on[0]);
+      request(stop + "Authorization: Bearer " + token + "\r\n" + content, "HTTP/1.1 200");
+      assert(x.f.allInactive() && x.e.state() == State::Locked);
+      resume.set_value();
+      worker.get();
+      assert(x.ex.ready() && !strncmp(x.ex.response(), "HTTP/1.1 503", 12));
+      assert(x.f.allInactive() && x.e.state() == State::Locked);
+      PASS("operator HTTP STOP completes while another login is hashing and stays locked after failure"); }
     { Env x; assert(provisionUser(x.auth, x.hh, x.lk, "admin", "correct-horse", Role::Admin) == Status::Ok);
       assert(x.hh.calls == 1 && x.lk.depth == 0 && x.lk.locks == 2);                         // two short locked phases, hash outside
       ApiResponse r; assert(x.call("POST", "/api/v1/auth/login", loginBody("admin", "correct-horse"), nullptr, r) == 200);

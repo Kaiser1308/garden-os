@@ -1,7 +1,7 @@
 #pragma once
 // M6c: Wi-Fi station + HTTP listener on their own FreeRTOS task (core 0, priority 1). Compiled for ESP32 only.
 // Station mode only; no access point; credentials come only from the dedicated NVS store (USB-serial provisioning).
-// Non-blocking: connecting/reconnecting never stalls the safety loop. One HTTP connection at a time, one request per connection.
+// Non-blocking: connecting/reconnecting never stalls the safety loop. One foreground connection plus one bounded login, one request per connection.
 // Plain HTTP, no TLS: trusted LAN only.
 #ifdef ARDUINO
 #include <atomic>

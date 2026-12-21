@@ -1,5 +1,11 @@
 # REST API contract V1 (implemented and host-tested; never served from a real board)
 
+### Đăng nhập đồng thời với STOP trên ESP32 (#5, #6)
+
+Trong khi xử lý hoặc gửi phản hồi của một lần đăng nhập, ESP32 dành kết nối tiếp theo cho `POST /api/v1/system/stop`. Giữ nguyên kiểm tra Bearer, vai trò và JSON. Yêu cầu hợp lệ khác đến trong lúc bận nhận HTTP 503 với mã `BUSY`. Lỗi cú pháp vẫn do bộ phân tích HTTP xử lý. Không tự phát lại thao tác điều khiển.
+
+Worker chờ băm tối đa theo ngưỡng 3.000 ms. Nếu hết hạn, đăng nhập thất bại với 503, không sinh phiên muộn. Thời gian thực tế còn phụ thuộc lịch chạy, khóa và I/O. Một client chậm vẫn có thể chiếm kết nối nhận STOP. Nút STOP vật lý độc lập và mạng LAN tin cậy vẫn cần thiết.
+
 Base `/api/v1`, HTTP JSON UTF-8 on trusted LAN, mDNS `garden.local` with IP fallback. snake_case, seconds, ISO8601. Resource and command APIs separated. No arbitrary GPIO endpoints. All mutations serialized via services. Proposed routes (35):
 
 | Method | Path | Purpose |

@@ -12,8 +12,8 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | #2 DS3231/NTP + ngân sách ngày bền | P0 | Một phần (2026-12-03): DS3231 (đặt giờ qua USB) và giới hạn ngày bền đã gắn trong firmware; host test + mô phỏng 15/15. Thiết kế: `docs/superpowers/specs/2026-12-03-rtc-daily-budget-design.md`. NTP để sau. CHƯA chạy trên DS3231/board thật; chưa có giới hạn tổng mọi vùng; phải đặt giới hạn thật cho từng vùng trước khi dùng nước, và bỏ `bench on` cùng lúc với chặn LED | board thật (chủ sở hữu) |
 | #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 đã đóng; hai mục còn lại chuyển sang #14 | #14 |
 | #4 Runner Velxio + cổng CI | P1 | Đã đóng (2026-12-03): ảnh ghim digest, loopback, bất biến liên tục, PASS/FAIL/BLOCKED + report.json; chủ sở hữu xác nhận đã huỷ token Wokwi. CHƯA kiểm: chạy lại hoàn toàn offline; job mô phỏng `workflow_dispatch` chưa từng chạy trên GitHub | không |
-| #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); đã benchmark `cryptobench 10000` = `1616 ms` trên ESP32-D0WD-V3 @ 160 MHz (2026-12-20, commit `6146c46`; lưu ý `IsolatedHasher` timeout 3000 ms nên > ~18 000 vòng sẽ vượt timeout ở 160 MHz). Chưa thử HTTP login qua Wi-Fi thật | không |
-| #6 HTTP + LAN | P1 | Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng. 2026-12-04: trang web tại `/`, tên `garden.local`, lệnh `net` in địa chỉ IP, task mạng 16 KB stack, kết nối im lặng quá 100 ms bị bỏ khi có yêu cầu khác chờ; tất cả chỉ build, chưa chạy trên board | #5 (benchmark) cho nghiệm thu |
+| #5 Auth ESP32 + provisioning | P1 | [Cập nhật đăng nhập và STOP](#login-stop-56). Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); đã benchmark `cryptobench 10000` = `1616 ms` trên ESP32-D0WD-V3 @ 160 MHz (2026-12-20, commit `6146c46`; lưu ý `IsolatedHasher` timeout 3000 ms nên > ~18 000 vòng sẽ vượt timeout ở 160 MHz). Chưa thử HTTP login qua Wi-Fi thật | không |
+| #6 HTTP + LAN | P1 | [Cập nhật đăng nhập và STOP](#login-stop-56). Một phần: parser, task mạng, gateway; chưa từng phục vụ request thật, chưa mô phỏng được mạng. 2026-12-04: trang web tại `/`, tên `garden.local`, lệnh `net` in địa chỉ IP, task mạng 16 KB stack, kết nối im lặng quá 100 ms bị bỏ khi có yêu cầu khác chờ; tất cả chỉ build, chưa chạy trên board | #5 (benchmark) cho nghiệm thu |
 | #7 Automation CRUD + system API | P1 | Phần lớn xong (2026-12-04), host test: lịch tưới thêm/sửa/xoá/chạy ngay, đặt giờ, thông tin máy, chi tiết log. Còn: chưa có cài đặt hệ thống nào ghi được; chưa chạy trên board thật | board thật (chủ sở hữu) |
 | #8 Event log bền + phục hồi mất điện | P1 | Log chỉ RAM; tầng lưu A/B giảm 6.144 byte RAM tĩnh (xem kết quả 2026-12-20 bên dưới) | #1, #2 cho nghiệm thu thực địa |
 | #9 Operator dashboard | P1 | Một phần (2026-12-04): trang web tiếng Việt nằm trong firmware (`web/index.html`), test bằng trình duyệt với lõi firmware trên máy tính. CHƯA mở từ board thật qua Wi-Fi | #5, #6, board thật |
@@ -345,3 +345,18 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 - Runner and circuit PASS, 35/35 with `node --test simulation/test/*.test.mjs`.
 - LED bench BLOCKED. No physical board access authorized.
 - Hydraulic BLOCKED. No physical testing authorized.
+
+<a id="login-stop-56"></a>
+## #5 và #6 · Đăng nhập và STOP ngày 21-12-2026
+
+Trên nền b17907f, một task nhận một login đã phân tích xong cùng socket. Trong lúc đó task mạng chỉ chuyển STOP toàn hệ thống qua gateway. Không xếp hàng đăng nhập. Giữ 10.000 vòng PBKDF2, ngưỡng 3.000 ms, watchdog, khóa, vai trò và LED guard. Worker xóa bản sao mật khẩu khi băm xong. Khi hết hạn, bên đến sau giữa worker và bên chờ xóa kết quả dù không có lần đăng nhập tiếp theo.
+
+- Host PASS 218 ca với `sh tests/run.sh`. Ca socketpair chia nhỏ yêu cầu, giữ login ở bước băm, kiểm tra login thứ hai 503, STOP thiếu phiên 401, Operator STOP 200 và đầu ra khóa trước lẫn sau khi login trả 503. Kiểm tra cả hai thứ tự hết hạn và hoàn tất. Runner PASS 35/35.
+- ESP32 PASS `pio run` 160 và 240 MHz. RAM tĩnh 91.496 B tăng 12.688 B, thêm stack 16 KiB khi khởi tạo task login. Cần đo heap còn trống với Wi-Fi và mDNS.
+- Simulation PASS 15/15 với `VELXIO_CONTAINER=garden56base VELXIO_PORT=3378 sh simulation/run.sh` tại 160 MHz. Ca 10 nhận BUSY khi băm lại, STOP serial tới GPIO25 LOW 8 ms trên runner. Không đo HTTP qua Wi-Fi.
+- Bàn LED BLOCKED chưa được duyệt.
+- Thủy lực BLOCKED chưa được duyệt.
+
+#5 và #6 còn mở. Cần đo đăng nhập, client chậm, ghi flash, mất mạng và STOP trên board thật. Mô phỏng có thể vượt ngưỡng băm. Chưa có cam kết độ trễ qua LAN. Không đổi chân, sơ đồ hoặc dây.
+
+Ảnh chẩn đoán cục bộ riêng (SHA-256 374b0980cdbdc0b637a65be498d2d6ee2850650470360d7db3d93e703e2d458b) dùng tài khoản Operator tổng hợp và hai HttpExchange, không bật Wi-Fi. Đã kiểm tra mật khẩu qua PBKDF2 và tạo phiên trước khi chạy LED ảo. STOP 200 sau 30 ms theo millis khi login đang chờ, GPIO25 LOW. Login 503 sau 3.020 ms, worker thành công sau 19.053 ms và đã xóa bộ đệm. Runner mất 40,8 s cho cả ca. Đây là một mẫu có chèn đo, không đưa fixture hoặc tài khoản vào firmware chuẩn. Không dùng con số này để điều chỉnh ngưỡng hoặc suy ra độ trễ trên board.

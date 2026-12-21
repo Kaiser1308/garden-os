@@ -32,12 +32,12 @@ struct RecHasher : PasswordHasher {                     // records parameters; d
 struct SeqRng : RandomSource { uint8_t c = 1; bool ok = true; bool fill(uint8_t* o, size_t n) override { if (!ok) return false; for (size_t i = 0; i < n; ++i) o[i] = c++ * 37u + 11; return true; } };
 
 struct FakeRunner : JobRunner {
-    enum Mode { Inline, Refuse, Never } mode = Inline; HashJob* last = nullptr; PasswordHasher* inner = nullptr; int starts = 0;
+    enum Mode { Inline, Refuse, Never, Late } mode = Inline; HashJob* last = nullptr; PasswordHasher* inner = nullptr; int starts = 0;
     bool start(HashJob& j, PasswordHasher& in) override { if (mode == Refuse) return false; ++starts; last = &j; inner = &in;
-        if (mode == Inline) { finish(); }
+        if (mode == Inline || mode == Late) { finish(); }
         return true; }
-    void finish() { last->result = inner->hash(last->salt, last->iterations, last->password, last->out); last->done.store(true, std::memory_order_release); }
-    bool waitDone(HashJob& j, uint32_t) override { return j.done.load(std::memory_order_acquire); } };
+    void finish() { WorkerSlot slot; assert(slot.submit(*last, *inner)); slot.run(); }
+    bool waitDone(HashJob& j, uint32_t) override { return mode != Late && j.done.load(std::memory_order_acquire); } };
 struct Guard : ContextGuard { bool ok = true; int asked = 0; bool allowed() override { ++asked; return ok; } };
 
 struct Raw : RawEntropy {
@@ -108,9 +108,18 @@ int main() {
       for (int i = 0; i < 32; ++i) assert(run.last->out[i] == 0);
       inner.mode = CryptoResult::Failed; assert(h.hash(salt, 5000, "passw0rd", o) == CryptoResult::Failed); inner.mode = CryptoResult::Ok;
       run.mode = FakeRunner::Refuse; assert(h.hash(salt, 5000, "passw0rd", o) == CryptoResult::Busy);
+      auto discarded = [&] {
+          assert(run.last->done && run.last->result == CryptoResult::Failed);
+          for (char c : run.last->password) assert(!c);
+          for (uint8_t b : run.last->out) assert(!b);
+          for (uint8_t b : o) assert(!b);
+      };
+      run.mode = FakeRunner::Late; // worker finished just before timeout was reported
+      assert(h.hash(salt, 5000, "passw0rd", o) == CryptoResult::Failed);
+      discarded();
       run.mode = FakeRunner::Never; assert(h.hash(salt, 5000, "passw0rd", o) == CryptoResult::Failed);           // timeout
       assert(h.hash(salt, 5000, "other-pw-1", o) == CryptoResult::Busy);                                         // worker still occupied: no queueing
-      run.mode = FakeRunner::Inline; run.finish();                                                                 // the stuck job finally completes; its result is discarded
+      run.mode = FakeRunner::Inline; run.finish(); discarded();                                                                 // the stuck job finally completes; its result is discarded
       assert(h.hash(salt, 5000, "passw0rd", o) == CryptoResult::Ok);
       assert(h.hash(salt, 5000, "", o) == CryptoResult::Failed);
       PASS("isolated hasher: refused on the loop task, one job at a time (Busy, never queued), timeouts fail closed, wipes secrets"); }
