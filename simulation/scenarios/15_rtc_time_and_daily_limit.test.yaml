@@ -1,4 +1,4 @@
-name: '15 RTC: set time, daily limit refuses the 11th minute and survives reboot'
+name: '15 RTC: set time, shared daily cap survives reboot and rollback'
 version: 1
 author: 'Garden OS'
 steps:
@@ -73,20 +73,7 @@ steps:
   - wait-serial: 'OK locked'
   - write-serial: "unlock\n"
   - wait-serial: 'OK unlocked'
-  - write-serial: "a 60\n"
-  - wait-serial: 'OK'
-  - write-serial: "lock\n"
-  - wait-serial: 'OK locked'
-  - write-serial: "unlock\n"
-  - wait-serial: 'OK unlocked'
-  - write-serial: "a 5\n"
-  - wait-serial: 'DAILY_LIMIT'
-  - delay: 300ms
-  - expect-pin:
-      part-id: esp
-      name: '25'
-      value: 0
-  - write-serial: "b 5\n"
+  - write-serial: "b 60\n"
   - wait-serial: 'OK'
   - delay: 300ms
   - expect-pin:
@@ -114,3 +101,26 @@ steps:
       part-id: esp
       name: '26'
       value: 0
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "time 2026-12-02 10:00:00\n"
+  - wait-serial: 'OK time set'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "b 5\n"
+  - wait-serial: 'DAILY_LIMIT'
+  - write-serial: "lock\n"
+  - wait-serial: 'OK locked'
+  - write-serial: "time 2026-12-04 00:01:00\n"
+  - wait-serial: 'OK time set'
+  - write-serial: "unlock\n"
+  - wait-serial: 'OK unlocked'
+  - write-serial: "b 5\n"
+  - wait-serial: 'OK'
+  - delay: 300ms
+  - expect-pin:
+      part-id: esp
+      name: '26'
+      value: 1
+  - write-serial: "stop\n"
+  - wait-serial: 'OK'

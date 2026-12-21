@@ -97,7 +97,11 @@ private:
 class DurableBudgetStore : public BudgetStore {
 public:
     explicit DurableBudgetStore(BlobStore& s) : obj_(s, "bud", 0x47425547u) {}
-    LoadResult load(BudgetRecord& r) override { return obj_.load(r); }
+    LoadResult load(BudgetRecord& r) override {
+        const LoadResult result = obj_.load(r);
+        // Falling back to an older copy could refund an interrupted run.
+        return obj_.damaged() ? LoadResult::Corrupt : result;
+    }
     bool save(const BudgetRecord& r) override { return obj_.save(r); }
 private:
     DurableObject<BudgetRecord> obj_;

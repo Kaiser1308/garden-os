@@ -69,7 +69,9 @@ DurableConfigStorage cfgStore(nvs);
 DurableScheduleStorage schedStore(nvs);
 DurableLockStore lockStore(nvs);
 DurableBudgetStore budgetStore(nvs);
-DailyBudget budget(budgetStore); // no cap over all zones yet: set one from measured consumption before any water trial
+// Share one existing LED test allowance across all zones. Replace after site measurements.
+constexpr uint32_t kLedDailyCapSec = 600;
+DailyBudget budget(budgetStore, kLedDailyCapSec);
 ConfigManager cfg(engine, ids, cfgStore);
 TaskManager tasks(cfg, engine);
 Ds3231 rtc;

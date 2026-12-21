@@ -1,18 +1,32 @@
 #include "Scheduler.h"
 #include <cassert>
+#include <initializer_list>
 #include <cstdio>
 #include <cstring>
 using namespace garden;
 struct Fake : Output {
+    const BudgetRecord* durable = nullptr;
+    uint32_t expectedCharge = 0;
     bool on[2] = {false, false};
     void allOff() override { on[0] = on[1] = false; } bool allInactive() const override { return !on[0] && !on[1]; }
-    void energize(uint8_t z) override { on[0] = on[1] = false; on[z] = true; }
+    void energize(uint8_t z) override {
+        if (durable) assert(durable->totalSec == expectedCharge);
+        on[0] = on[1] = false; on[z] = true;
+    }
 };
 struct Store : ConfigStorage { bool save(const ConfigState&) override { return true; } };
 struct BStore : BudgetStore { // mock of durable storage
+    bool* invalidate = nullptr;
+    LocalTime* advanceMinute = nullptr;
     BudgetRecord rec; bool has = false, corrupt = false, failSave = false; int saves = 0;
     LoadResult load(BudgetRecord& o) override { if (corrupt) return LoadResult::Corrupt; if (!has) return LoadResult::Empty; o = rec; return LoadResult::Ok; }
-    bool save(const BudgetRecord& r) override { if (failSave) return false; rec = r; has = true; ++saves; return true; }
+    bool save(const BudgetRecord& r) override {
+        if (failSave) return false;
+        rec = r; has = true; ++saves;
+        if (invalidate) *invalidate = false;
+        if (advanceMinute) ++advanceMinute->minuteOfDay;
+        return true;
+    }
 };
 struct Clock : WallClock {
     bool ok = true; LocalTime t{0, 600, 100};
@@ -174,5 +188,44 @@ int main() {
       assert(x.b.alignDay(UINT32_MAX) == Status::Ok && x.b.watermarkDay() == UINT32_MAX);
       assert(x.b.alignDay(100) == Status::Ok && x.b.watermarkDay() == 100);
       PASS("stopZone/pause never refund locked tasks; releaseUnused and alignDay are overflow-safe"); }
+    { Env x(25, 30); uint32_t id;
+      x.f.durable = &x.bs.rec;
+      x.f.expectedCharge = 20;
+      assert(x.q.enqueue(x.z1, 20, TaskSource::Manual, 0, id) == Status::Ok);
+      assert(x.q.enqueue(x.z2, 10, TaskSource::Scheduled, 1, id) == Status::Ok);
+      x.f.expectedCharge = 30;
+      x.q.tick(20000);
+      assert(x.f.on[1]);
+      DailyBudget reboot(x.bs, 30); reboot.begin();
+      x.clk.t.dayNumber = 99;
+      assert(reboot.check(x.z1, 1, 25, x.clk) == Status::DailyLimitExceeded);
+      x.clk.t.dayNumber = 100; x.clk.t.minuteOfDay = 1439;
+      assert(reboot.check(x.z2, 1, 100, x.clk) == Status::MidnightGuard);
+      x.clk.t.dayNumber = 101; x.clk.t.minuteOfDay = 0;
+      uint32_t day = 0;
+      x.bs.failSave = true;
+      assert(reboot.reserve(x.z2, 5, 100, x.clk, day) == Status::StorageError);
+      assert(reboot.totalSec() == 30 && x.bs.rec.day == 100);
+      x.bs.failSave = false;
+      assert(reboot.reserve(x.z2, 5, 100, x.clk, day) == Status::Ok && day == 101);
+      assert(reboot.totalSec() == 5 && !reboot.release(x.z2, 10, 100));
+      PASS("mixed starts persist before ON, rollback and failed rollover never refund the shared cap"); }
+    { Env x; uint32_t day;
+      assert(x.b.reserve(x.z1, UINT32_MAX, UINT32_MAX, x.clk, day) == Status::Ok);
+      assert(x.b.reserve(x.z2, 1, 100, x.clk, day) == Status::DailyLimitExceeded);
+      x.bs.rec.totalSec = 0;
+      DailyBudget reboot(x.bs, 30); reboot.begin();
+      assert(reboot.faulted() && reboot.check(x.z2, 1, 100, x.clk) == Status::StorageError);
+      PASS("aggregate overflow and inconsistent durable total fail closed"); }
+    for (bool stale : {false, true}) {
+      Env x(25, 10); uint32_t id;
+      x.clk.t.minuteOfDay = 1438;
+      if (stale) x.bs.invalidate = &x.clk.ok;
+      else x.bs.advanceMinute = &x.clk.t;
+      assert(x.q.enqueue(x.z1, 10, TaskSource::Manual, 0, id) == Status::Ok);
+      assert(x.q.find(id)->reason == StopReason::ClockInvalid && x.f.allInactive());
+      assert(x.bs.rec.totalSec == 10 && x.b.totalSec() == 10);
+      PASS(stale ? "RTC expires during save: no ON" : "midnight guard starts during save: no ON");
+    }
     printf("%d passed\n", count);
 }

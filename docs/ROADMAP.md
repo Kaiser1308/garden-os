@@ -9,7 +9,7 @@ Trạng thái ở đây chỉ dựa trên bằng chứng đã chạy (xem README
 | Issue | Ưu tiên | Trạng thái | Bị chặn bởi |
 |---|---|---|---|
 | #1 STOP vật lý, watchdog, interlock | P0 | Một phần: `SafetySupervisor` + watchdog task + kiểm tra feed đã host-test/mô phỏng; GPIO34 STOP đã gắn trong firmware (đọc GPIO34, mức thấp/hở = STOP, không tự chạy lại; mô phỏng kịch bản 12, 13 PASS, CHƯA đo phần cứng) | không (đo trễ cần bàn thử, chủ sở hữu duyệt) |
-| #2 DS3231/NTP + ngân sách ngày bền | P0 | Một phần (2026-12-03): DS3231 (đặt giờ qua USB) và giới hạn ngày bền đã gắn trong firmware; host test + mô phỏng 15/15. Thiết kế: `docs/superpowers/specs/2026-12-03-rtc-daily-budget-design.md`. NTP để sau. CHƯA chạy trên DS3231/board thật; chưa có giới hạn tổng mọi vùng; phải đặt giới hạn thật cho từng vùng trước khi dùng nước, và bỏ `bench on` cùng lúc với chặn LED | board thật (chủ sở hữu) |
+| #2 DS3231/NTP + ngân sách ngày bền | P0 | Một phần (2026-12-03): DS3231 (đặt giờ qua USB) và giới hạn ngày bền đã gắn trong firmware; host test + mô phỏng 15/15. Thiết kế: `docs/superpowers/specs/2026-12-03-rtc-daily-budget-design.md`. NTP để sau. CHƯA chạy trên DS3231/board thật; đã bật giới hạn tổng 600 giây/ngày riêng cho LED (#2, 2026-12-21); phải đặt giới hạn thật cho từng vùng trước khi dùng nước, và bỏ `bench on` cùng lúc với chặn LED | board thật (chủ sở hữu) |
 | #3 Binary PlatformIO / emulator | P0 | Triển khai quyết định chủ sở hữu 2026-12-02: `esp32dev` = 160 MHz, Velxio nạp đúng artifact PlatformIO (không còn `esp32dev_sim`); `pio run -e esp32dev` SUCCESS, mô phỏng **13/13 PASS** (11 cũ + STOP vật lý; SHA-256 trong docs/SIMULATION.md); profile `esp32dev_240_diag` giữ làm chẩn đoán (FAIL đã biết). Còn: thông báo WDT `task not found` lúc boot chưa giải thích; 160 MHz chưa được chấp nhận cho thực địa (cần số đo bàn thử LED, #14). #3 đã đóng; hai mục còn lại chuyển sang #14 | #14 |
 | #4 Runner Velxio + cổng CI | P1 | Đã đóng (2026-12-03): ảnh ghim digest, loopback, bất biến liên tục, PASS/FAIL/BLOCKED + report.json; chủ sở hữu xác nhận đã huỷ token Wokwi. CHƯA kiểm: chạy lại hoàn toàn offline; job mô phỏng `workflow_dispatch` chưa từng chạy trên GitHub | không |
 | #5 Auth ESP32 + provisioning | P1 | Một phần: PBKDF2/RNG, provisioning serial, tài khoản bền (M6b-2/M6c); đã benchmark `cryptobench 10000` = `1616 ms` trên ESP32-D0WD-V3 @ 160 MHz (2026-12-20, commit `6146c46`; lưu ý `IsolatedHasher` timeout 3000 ms nên > ~18 000 vòng sẽ vượt timeout ở 160 MHz). Chưa thử HTTP login qua Wi-Fi thật | không |
@@ -345,3 +345,17 @@ The host regression covers an 8 KiB body received bytewise, in 256-byte chunks a
 - Runner and circuit PASS, 35/35 with `node --test simulation/test/*.test.mjs`.
 - LED bench BLOCKED. No physical board access authorized.
 - Hydraulic BLOCKED. No physical testing authorized.
+
+## #2 — Hạn mức chung trên bàn LED (2026-12-21)
+
+- Firmware dùng chung 600 giây/ngày cho mọi vùng, lấy lại mức thử LED của một vùng. Giới hạn từng vùng vẫn áp dụng. Bản ghi cũ đã có tổng nên không đổi định dạng NVS. Tổng đã dùng bằng hoặc vượt mức mới sẽ chặn tưới tới ngày sau.
+- Sau ghi bền kiểm tra lại giờ trước khi cho bật. Nếu giờ hết tin cậy hoặc bước vào phút cuối ngày, giữ khoản đã trừ và từ chối bật. Bản ngân sách A/B bị hỏng hoặc tổng không khớp cũng chặn tưới.
+- Giữ DS3231 UTC+7 và đặt giờ có kiểm soát. NTP để sau theo thiết kế #2 vì chưa có chính sách xác thực nguồn và xử lý chỉnh ngày tự động. Đặt giờ tiến sang ngày mới có thể cấp lại hạn mức. Mất hẳn cả hai khóa NVS vẫn giống lần chạy đầu. Lệnh USB `budget_recover` bỏ số đã dùng khi lỗi. `bench on` vẫn chỉ bỏ kiểm tra khi tưới tay với giờ không hợp lệ trên LED.
+- Không đổi phục hồi A/B của lịch. Mất bản mới nhất sau khi đã lưu thành công có thể làm mất dấu lần chạy. Chưa đo I2C kẹt, trễ ghi flash, lưu lượng hay dự trữ nước. Không nạp board.
+
+- Host PASS 222/222 (13 suite), `sh tests/run.sh`.
+- ESP32 PASS `pio run` (esp32dev và esp32dev_240_diag).
+- Velxio PASS 15/15, `VELXIO_CONTAINER=velxio-scorpionfish VELXIO_PORT=3092 sh simulation/run.sh`, esp32dev 160 MHz.
+- DS3231 thật BLOCKED.
+- LED bench BLOCKED.
+- Hydraulic BLOCKED.

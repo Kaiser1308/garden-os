@@ -175,5 +175,16 @@ int main() {
       for (const char* id : {"dev_", "dev_x", "dev_000", "dev_1", "dev_001x", "dev_-01"}) { memset(bad.devices[0].id, 0, kIdLen); strcpy(bad.devices[0].id, id); assert(m.restore(bad) == Status::InvalidPayload); }
       memset(bad.devices[0].id, 0, kIdLen); strcpy(bad.devices[0].id, "dev_001"); assert(m.restore(bad) == Status::Ok);
       PASS("restore accepts only IDs this firmware can generate"); }
+    { Mem s; BudgetRecord r;
+      DurableBudgetStore store(s);
+      assert(store.save(r));
+      r.dayValid = true; r.day = 42; r.entryCount = 1;
+      strcpy(r.entries[0].zoneId, "zone_001");
+      r.entries[0].usedSec = r.totalSec = 10;
+      assert(store.save(r));
+      s.m["bud.b"].back() ^= 1;
+      DurableBudgetStore after(s); DailyBudget budget(after, 10); budget.begin();
+      assert(budget.faulted());
+      PASS("damage to newest reservation never restores the older unused allowance"); }
     printf("%d passed\n", count);
 }

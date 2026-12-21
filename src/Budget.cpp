@@ -7,7 +7,15 @@ void DailyBudget::begin() {
     BudgetRecord loaded;
     switch (store_.load(loaded)) {
         case LoadResult::Ok:
-            if (loaded.entryCount > kBudgetSlots) { faulted_ = true; return; }
+            if (loaded.entryCount > kBudgetSlots || (!loaded.dayValid && loaded.entryCount)) {
+                faulted_ = true; return;
+            }
+            // Older records already include the aggregate. Never accept a partial sum.
+            {
+                uint64_t total = 0;
+                for (uint8_t i = 0; i < loaded.entryCount; ++i) total += loaded.entries[i].usedSec;
+                if (total != loaded.totalSec) { faulted_ = true; return; }
+            }
             rec_ = loaded; break;
         case LoadResult::Empty: break;           // first boot: day unknown until the clock is valid
         default: faulted_ = true; break;         // corrupt / unreadable: fail closed
@@ -46,6 +54,7 @@ Status DailyBudget::plan(const char* zoneId, uint32_t sec, uint32_t limit, const
         memcpy(out.entries[i].zoneId, zoneId, strnlen(zoneId, kIdLen - 1));
     }
     if (sec > limit || out.entries[i].usedSec > limit - sec) return Status::DailyLimitExceeded;
+    if (out.totalSec > UINT32_MAX - sec) return Status::DailyLimitExceeded;
     if (globalCap_ && (sec > globalCap_ || out.totalSec > globalCap_ - sec)) return Status::DailyLimitExceeded;
     out.entries[i].usedSec += sec; out.totalSec += sec;
     return Status::Ok;
@@ -60,7 +69,13 @@ Status DailyBudget::reserve(const char* zoneId, uint32_t sec, uint32_t limit, co
     const Status s = plan(zoneId, sec, limit, clock, next);
     if (s != Status::Ok) return s;
     if (!store_.save(next)) return Status::StorageError; // not durable => not charged, not started
-    rec_ = next; outDay = next.day;
+    rec_ = next;
+    // Flash may outlast RTC trust or enter the midnight guard. Keep the durable
+    // charge on uncertainty, but never authorize ON against the old sample.
+    if (!clock.valid()) return Status::ClockInvalid;
+    const LocalTime after = clock.now();
+    if (after.minuteOfDay >= kMidnightGuardMinute || after.dayNumber > next.day) return Status::MidnightGuard;
+    outDay = next.day;
     return Status::Ok;
 }
 
